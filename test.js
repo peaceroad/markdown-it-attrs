@@ -252,6 +252,42 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
 
+    it('should keep attribute-like text before a continuation on the next line', () => {
+      const plain = Md({ breaks: true });
+      md = Md({ breaks: true }).use(attrs, options);
+      for (const prefix of ['body', '- item', '> quote']) {
+        for (const ending of ['*more*', '**more**', '[link](url)', '![image](url)', '`code`']) {
+          for (const separator of ['\n', '  \n']) {
+            src = replaceDelimiters(prefix + '\n{.keep}' + separator + ending, options);
+            assert.equal(md.render(src), plain.render(src), src);
+          }
+        }
+      }
+    });
+
+    it('should keep attribute-like text before inline content in the source', () => {
+      for (const prefix of ['body', '- item', '## heading']) {
+        for (const ending of ['*more*', '[link](url)', '![image](url)']) {
+          src = replaceDelimiters(prefix + ' {.keep}' + ending, options);
+          assert.equal(md.render(src), Md().render(src), src);
+        }
+      }
+      src = 'body {.keep}**more**{.inline}';
+      expected = '<p>body {.keep}<strong class="inline">more</strong></p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should distinguish identical groups in heading text and on an inline element', () => {
+      for (const prefix of ['## heading ', '## ']) {
+        for (const ending of ['*more*', '[more](url)', '![more](url)']) {
+          const tail = replaceDelimiters(ending + '{.x}', options);
+          src = prefix + replaceDelimiters('{.x}', options) + tail;
+          expected = md.render(prefix + 'PLACEHOLDER' + tail).replace('PLACEHOLDER', replaceDelimiters('{.x}', options));
+          assert.equal(md.render(src), expected, src);
+        }
+      }
+    });
+
     it('should ignore trailing empty text tokens when choosing the target block', () => {
       const padded = Md();
       padded.core.ruler.before('linkify', 'append_empty_text', state => {

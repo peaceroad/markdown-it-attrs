@@ -12,11 +12,18 @@ const utils = require('./utils.js');
  */
 module.exports = options => {
   const onlyAttrs = utils.hasDelimiters('only', options);
+  const hasSuffix = utils.hasDelimiters('end', options);
   const hr = new RegExp('^ {0,3}(?:-{3,}|\\*{3,}|_{3,}) ?(?='
                        + utils.escapeRegExp(options.leftDelimiter) + ')');
 
   function singleText(children) {
     return utils.lastChildIndex(children) === 0 && children[0].type === 'text';
+  }
+
+  function applySuffix(token, target) {
+    const start = utils.findLeftDelimiter(token.content, options);
+    utils.addAttrs(utils.getAttrs(token.content, start, options), target);
+    token.content = token.content.slice(0, token.content[start - 1] === ' ' ? start - 1 : start);
   }
 
   return ([
@@ -361,26 +368,14 @@ module.exports = options => {
         }, {
           shift: 0,
           type: 'inline',
-          children: [
-            {
-              position: -1,
-              type: 'text',
-              content: utils.hasDelimiters('end', options)
-            }
-          ]
+          children: [{ position: -1, type: 'text', content: hasSuffix }]
         }
       ],
       /**
        * @param {!number} j
        */
       transform: (tokens, i, j) => {
-        const token = tokens[i].children[j];
-        const content = token.content;
-        const attrs = utils.getAttrs(content, utils.findLeftDelimiter(content, options), options);
-        utils.addAttrs(attrs, tokens[i - 2]);
-        const trimmed = content.slice(0, utils.findLeftDelimiter(content, options));
-        token.content = last(trimmed) !== ' ' ?
-          trimmed : trimmed.slice(0, -1);
+        applySuffix(tokens[i].children[j], tokens[i - 2]);
       }
     }, {
       /**
@@ -460,98 +455,54 @@ module.exports = options => {
       /**
        * end of {.block}
        *
-       * Also handles the case where a navigation plugin (e.g. heading anchors)
-       * adds non-text tokens after the heading text before curly_attributes runs.
-       * In that case the last meaningful text child (skipping trailing whitespace-only
-       * text tokens and balanced inline-tag sequences such as link_open/link_close)
-       * is used instead of the absolute last child.
+       * A heading plugin can append a permalink after the source text.
        */
       name: 'end of block',
       tests: [
         {
           shift: 0,
-          type: 'inline',
-          children: (arr) => endOfBlockSearch(arr, options) !== null
+          type: 'inline'
         }
       ],
       transform: (tokens, i) => {
-        const token = endOfBlockSearch(tokens[i].children, options);
-        if (!token) { return; }
-        const content = token.content;
-        const attrs = utils.getAttrs(content, utils.findLeftDelimiter(content, options), options);
+        const inline = tokens[i];
+        const children = inline.children;
+        let token = children[utils.lastChildIndex(children)];
+        if (!token || token.type !== 'text' || !hasSuffix(token.content)) {
+          if (!tokens[i - 1] || tokens[i - 1].type !== 'heading_open' ||
+              !inline.content.endsWith(options.rightDelimiter)) { return; }
+          token = headingSuffix(children, inline.content);
+          if (!token || !hasSuffix(token.content)) { return; }
+        }
         let ii = i + 1;
         while (ii < tokens.length && tokens[ii].nesting !== -1) { ii++; }
         if (ii >= tokens.length) { return; }
         const openingToken = utils.getMatchingOpeningToken(tokens, ii);
-        utils.addAttrs(attrs, openingToken);
-        const trimmed = content.slice(0, utils.findLeftDelimiter(content, options));
-        token.content = last(trimmed) !== ' ' ?
-          trimmed : trimmed.slice(0, -1);
+        applySuffix(token, openingToken);
       }
     }
   ]);
 };
 
-// get last element of array or string
-function last(arr) {
-  return arr.slice(-1)[0];
-}
-
 /**
- * Search backward through inline children for the last non-whitespace text
- * child that has attrs at its end (e.g. `{#id}`), skipping over:
- *   - balanced inline-tag sequences at the top level (nesting +1/-1 pairs,
- *     such as a navigation anchor link_open … link_close appended by a
- *     heading-anchor plugin), and
- *   - whitespace-only text tokens (e.g. the space injected before a permalink).
- *
- * Returns the matching token, or null if none found.
- *
- * @param {import('.').Token[]} arr  Children of the inline token.
- * @param {import('.').Options} options
+ * Skip navigation tokens appended to a heading. Match the original text,
+ * since a later inline element may have consumed an identical attribute.
+ * @param {import('.').Token[]} children
+ * @param {string} source
  * @returns {import('.').Token|null}
  */
-function endOfBlockSearch(arr, options) {
-  // `depth` tracks how many levels deep we are in nested inline structures
-  // when traversing backward.  depth=0 means we are at the top level of the
-  // inline token's children; depth>0 means we are inside a nested structure
-  // (e.g. inside an em or strong that comes after the text we care about).
+function headingSuffix(children, source) {
   let depth = 0;
-  for (let k = arr.length - 1; k >= 0; k--) {
-    const child = arr[k];
-    if (child.type === 'code_inline' || child.type === 'math_inline') {
-      return null;
+  for (let i = children.length - 1; i >= 0; i--) {
+    const child = children[i];
+    if (child.type === 'softbreak' || child.type === 'hardbreak' ||
+        child.type === 'code_inline' || child.type === 'math_inline') { return null; }
+    depth -= child.nesting;
+    if (depth < 0) { return null; }
+    if (depth === 0 && child.type === 'text' && child.content.trim()) {
+      const atEnd = i === 0 ? source === child.content : source.endsWith(child.content);
+      return atEnd ? child : null;
     }
-    if (child.nesting === -1) {
-      // Closing inline tag: we're entering a nested structure going backward.
-      depth++;
-      continue;
-    }
-    if (child.nesting === 1) {
-      // Opening inline tag: we're exiting a nested structure going backward.
-      depth--;
-      if (depth < 0) {
-        // Unmatched opening tag – stop searching.
-        return null;
-      }
-      continue;
-    }
-    // nesting === 0 (text, html_inline, softbreak, etc.)
-    if (depth > 0) {
-      // Inside a nested structure: skip.
-      continue;
-    }
-    // Top-level token (depth === 0).
-    if (child.type !== 'text') {
-      // Non-text self-closing token at top level (e.g. html_inline "#"): skip.
-      continue;
-    }
-    if (child.content.trim() === '') {
-      // Whitespace-only text (e.g. the space before a permalink): skip.
-      continue;
-    }
-    // Found the last meaningful text child – check for attrs.
-    return utils.hasDelimiters('end', options)(child.content) ? child : null;
   }
   return null;
 }
