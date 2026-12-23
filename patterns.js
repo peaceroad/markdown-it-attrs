@@ -11,9 +11,9 @@ const utils = require('./utils.js');
  * @returns {import('.').CurlyAttrsPattern[]}
  */
 module.exports = options => {
-  const __hr = new RegExp('^ {0,3}[-*_]{3,} ?'
-                          + utils.escapeRegExp(options.leftDelimiter)
-                          + '[^' + utils.escapeRegExp(options.rightDelimiter) + ']');
+  const onlyAttrs = utils.hasDelimiters('only', options);
+  const hr = new RegExp('^ {0,3}(?:-{3,}|\\*{3,}|_{3,}) ?(?='
+                       + utils.escapeRegExp(options.leftDelimiter) + ')');
 
   return ([
     {
@@ -67,15 +67,8 @@ module.exports = options => {
        */
       transform: (tokens, i, j) => {
         const token = tokens[i].children[j];
-        const endChar = token.content.indexOf(options.rightDelimiter);
-        const attrToken = tokens[i].children[j - 1];
-        const attrs = utils.getAttrs(token.content, 0, options);
-        utils.addAttrs(attrs, attrToken);
-        if (token.content.length === (endChar + options.rightDelimiter.length)) {
-          tokens[i].children.splice(j, 1);
-        } else {
-          token.content = token.content.slice(endChar + options.rightDelimiter.length);
-        }
+        utils.applyInlineAttrs(token, tokens[i].children[j - 1], options);
+        if (!token.content) { tokens[i].children.splice(j, 1); }
       }
     }, {
       /**
@@ -98,7 +91,7 @@ module.exports = options => {
         }, {
           shift: 2,
           type: 'inline',
-          content: utils.hasDelimiters('only', options)
+          content: onlyAttrs
         }
       ],
       transform: (tokens, i) => {
@@ -272,11 +265,8 @@ module.exports = options => {
        */
       transform: (tokens, i, j) => {
         const token = tokens[i].children[j];
-        const content = token.content;
-        const attrs = utils.getAttrs(content, 0, options);
         const openingToken = utils.getMatchingOpeningToken(tokens[i].children, j - 1);
-        utils.addAttrs(attrs, openingToken);
-        token.content = content.slice(content.indexOf(options.rightDelimiter) + options.rightDelimiter.length);
+        utils.applyInlineAttrs(token, openingToken, options);
       }
     }, {
       /**
@@ -298,7 +288,7 @@ module.exports = options => {
             }, {
               position: -1,
               type: 'text',
-              content: utils.hasDelimiters('only', options)
+              content: onlyAttrs
             }
           ]
         }
@@ -340,7 +330,7 @@ module.exports = options => {
         }, {
           shift: 2,
           type: 'inline',
-          content: utils.hasDelimiters('only', options),
+          content: onlyAttrs,
           children: (arr) => arr.length === 1
         }, {
           shift: 3,
@@ -405,7 +395,7 @@ module.exports = options => {
             }, {
               position: -1,
               type: 'text',
-              content: utils.hasDelimiters('only', options)
+              content: onlyAttrs
             }
           ]
         }, {
@@ -440,7 +430,10 @@ module.exports = options => {
           shift: 1,
           type: 'inline',
           children: (arr) => arr.length === 1,
-          content: (str) => str.match(__hr) !== null,
+          content: (str) => {
+            const marker = hr.exec(str);
+            return marker !== null && onlyAttrs(str.slice(marker[0].length));
+          }
         },
         {
           shift: 2,
@@ -453,7 +446,7 @@ module.exports = options => {
         token.tag = 'hr';
         token.nesting = 0;
         const content = tokens[i + 1].content;
-        const start = content.lastIndexOf(options.leftDelimiter);
+        const start = hr.exec(content)[0].length;
         const attrs = utils.getAttrs(content, start, options);
         utils.addAttrs(attrs, token);
         token.markup = content;

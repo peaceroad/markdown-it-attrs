@@ -6,13 +6,15 @@
  * @typedef {import('.').DetectingStrRule} DetectingStrRule
  */
 /**
- * parse {.class #id key=val} strings
- * @param {string} str: string to parse
- * @param {number} start: where to start parsing (including {)
+ * Read up to the first closing delimiter outside a quoted value. Delimiter
+ * checks can omit the output array and must never run attribute filters.
+ * @param {string} str
+ * @param {number} start First character inside the delimiters
  * @param {Options} options
- * @returns {AttributePair[]}: [['key', 'val'], ['class', 'red']]
+ * @param {AttributePair[]} [attrs]
+ * @returns {number} Closing delimiter index or -1
  */
-exports.getAttrs = function (str, start, options) {
+function readAttrs(str, start, options, attrs) {
   // not tab, line feed, form feed, space, solidus, greater than sign, quotation mark, apostrophe and equals sign
   const allowedKeyChars = /[^\t\n\f />"'=]/;
   const pairSeparator = ' ';
@@ -20,19 +22,15 @@ exports.getAttrs = function (str, start, options) {
   const classChar = '.';
   const idChar = '#';
 
-  const attrs = [];
   let key = '';
   let value = '';
   let parsingKey = true;
   let valueInsideQuotes = false;
 
-  // read inside {}
-  // start + left delimiter length to avoid beginning {
-  // breaks when } is found or end of string
-  for (let i = start + options.leftDelimiter.length; i < str.length; i++) {
-    if (!valueInsideQuotes && str.slice(i, i + options.rightDelimiter.length) === options.rightDelimiter) {
-      if (key !== '') { attrs.push([key, value]); }
-      break;
+  for (let i = start; i < str.length; i++) {
+    if (!valueInsideQuotes && str.startsWith(options.rightDelimiter, i)) {
+      if (attrs && key !== '') { attrs.push([key, value]); }
+      return i;
     }
     const char_ = str.charAt(i);
 
@@ -62,12 +60,8 @@ exports.getAttrs = function (str, start, options) {
     }
 
     // {value="inside quotes"}
-    if (isUnescapedDoubleQuote(str, i) && value === '' && !valueInsideQuotes) {
-      valueInsideQuotes = true;
-      continue;
-    }
-    if (isUnescapedDoubleQuote(str, i) && valueInsideQuotes) {
-      valueInsideQuotes = false;
+    if ((valueInsideQuotes || value === '') && isUnescapedDoubleQuote(str, i)) {
+      valueInsideQuotes = !valueInsideQuotes;
       continue;
     }
 
@@ -77,7 +71,7 @@ exports.getAttrs = function (str, start, options) {
         // beginning or ending space: { .red } vs {.red}
         continue;
       }
-      attrs.push([key, value]);
+      if (attrs) { attrs.push([key, value]); }
       key = '';
       value = '';
       parsingKey = true;
@@ -96,7 +90,39 @@ exports.getAttrs = function (str, start, options) {
     }
     value += char_;
   }
+  return -1;
+}
 
+/**
+ * parse {.class #id key=val} strings
+ * @param {string} str: string to parse
+ * @param {number} start: where to start parsing (including {)
+ * @param {Options} options
+ * @returns {AttributePair[]}: [['key', 'val'], ['class', 'red']]
+ */
+exports.getAttrs = function (str, start, options) {
+  const attrs = [];
+  readAttrs(str, start + options.leftDelimiter.length, options, attrs);
+  return filterAttrs(attrs, options);
+};
+
+/**
+ * @param {Token} token
+ * @param {Token} target
+ * @param {Options} options
+ */
+exports.applyInlineAttrs = function (token, target, options) {
+  const attrs = [];
+  const end = readAttrs(token.content, options.leftDelimiter.length, options, attrs);
+  exports.addAttrs(filterAttrs(attrs, options), target);
+  token.content = token.content.slice(end + options.rightDelimiter.length);
+};
+
+/**
+ * @param {AttributePair[]} attrs
+ * @param {Options} options
+ */
+function filterAttrs(attrs, options) {
   const needsFilterAttributes = options.allowedAttributes && options.allowedAttributes.length;
   const needsFilterAttributeValues = options.allowedAttributeValues && options.allowedAttributeValues.length;
 
@@ -134,7 +160,7 @@ exports.getAttrs = function (str, start, options) {
     });
   }
   return attrs;
-};
+}
 
 /**
  * add attributes from [['key', 'val']] list
@@ -184,52 +210,33 @@ exports.hasDelimiters = function (where, options) {
       return false;
     }
 
-    /**
-     * @param {string} curly
-     */
-    function validCurlyLength (curly) {
-      const isClass = curly.charAt(options.leftDelimiter.length) === '.';
-      const isId = curly.charAt(options.leftDelimiter.length) === '#';
-      return (isClass || isId)
-        ? curly.length >= (minCurlyLength + 1)
-        : curly.length >= minCurlyLength;
-    }
-
-    let start, end, slice, nextChar;
-    const rightDelimiterMinimumShift = minCurlyLength - options.rightDelimiter.length;
+    let start = 0;
     switch (where) {
     case 'start':
-      // first char should be {, } found in char 2 or more
-      slice = str.slice(0, options.leftDelimiter.length);
-      start = slice === options.leftDelimiter ? 0 : -1;
-      end = start === -1 ? -1 : findRightDelimiter(str, rightDelimiterMinimumShift, options);
-      // check if next character is not one of the delimiters
-      nextChar = str.charAt(end + options.rightDelimiter.length);
-      if (nextChar && options.rightDelimiter.indexOf(nextChar) !== -1) {
-        end = -1;
-      }
+      if (!str.startsWith(options.leftDelimiter)) { return false; }
       break;
-
-    case 'end':
-      // last char should be }
-      start = findLeftDelimiter(str, options);
-      end = start === -1 ? -1 : findRightDelimiter(str, start + rightDelimiterMinimumShift, options);
-      end = end === str.length - options.rightDelimiter.length ? end : -1;
-      break;
-
     case 'only':
-      // '{.a}'
-      slice = str.slice(0, options.leftDelimiter.length);
-      start = slice === options.leftDelimiter ? 0 : -1;
-      slice = str.slice(str.length - options.rightDelimiter.length);
-      end = slice === options.rightDelimiter ? str.length - options.rightDelimiter.length : -1;
+      if (!str.startsWith(options.leftDelimiter) || !str.endsWith(options.rightDelimiter)) { return false; }
       break;
-
+    case 'end':
+      if (!str.endsWith(options.rightDelimiter)) { return false; }
+      start = findLeftDelimiter(str, options);
+      if (start === -1) { return false; }
+      break;
     default:
       throw new Error(`Unexpected case ${where}, expected 'start', 'end' or 'only'`);
     }
 
-    return start !== -1 && end !== -1 && validCurlyLength(str.substring(start, end + options.rightDelimiter.length));
+    // A whole attribute line must end at the first unquoted closing delimiter.
+    const first = start + options.leftDelimiter.length;
+    const end = findRightDelimiter(str, first, options);
+    if (end <= first) { return false; }
+    if (end === first + 1 && (str[first] === '.' || str[first] === '#')) { return false; }
+
+    const after = end + options.rightDelimiter.length;
+    if (where !== 'start') { return after === str.length; }
+    const nextChar = str.charAt(after);
+    return !nextChar || options.rightDelimiter.indexOf(nextChar) === -1;
   };
 };
 
@@ -331,18 +338,9 @@ exports.escapeHtml = function (str) {
  * @returns {number}
  */
 function findRightDelimiter (str, start, options) {
-  let valueInsideQuotes = false;
-  for (let i = start; i < str.length; i++) {
-    if (isUnescapedDoubleQuote(str, i)) {
-      valueInsideQuotes = !valueInsideQuotes;
-      continue;
-    }
-    if (!valueInsideQuotes &&
-      str.slice(i, i + options.rightDelimiter.length) === options.rightDelimiter) {
-      return i;
-    }
-  }
-  return -1;
+  const end = str.indexOf(options.rightDelimiter, start);
+  if (end === -1 || !str.slice(start, end).includes('"')) { return end; }
+  return readAttrs(str, start, options);
 }
 
 /**

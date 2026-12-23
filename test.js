@@ -216,6 +216,42 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
     });
 
+    it('should preserve text between a leading group and a block suffix', () => {
+      src = 'body\n{term} in a sentence {.note}';
+      expected = '<p class="note">body\n{term} in a sentence</p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should not open quotes in the middle of an unquoted value', () => {
+      src = replaceDelimiters('body\n{title=a"} text "}', options);
+      assert.equal(md.render(src), Md().render(src));
+    });
+
+    it('should preserve extra delimiters after a softbreak', () => {
+      for (const line of ['{{variable}}', '{} text }', '{.red} text }']) {
+        src = replaceDelimiters('> body\n> ' + line, options);
+        assert.equal(md.render(src), Md().render(src));
+      }
+    });
+
+    it('should keep an attribute-like continuation in its list item', () => {
+      src = replaceDelimiters('- *item* {.item}\n{.list} more }', options);
+      assert.equal(md.render(src), Md().render(src));
+    });
+
+    it('should keep a paragraph with text after a list or table', () => {
+      for (const block of ['- item', '1. item', '| h |\n|---|\n| c |']) {
+        src = replaceDelimiters(block + '\n\n{.a} more }', options);
+        assert.equal(md.render(src), Md().render(src));
+      }
+    });
+
+    it('should ignore closing delimiters inside quoted values on an attribute line', () => {
+      src = '- item\n{title="a}b" .list}';
+      expected = '<ul title="a}b" class="list">\n<li>item</li>\n</ul>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
     it(replaceDelimiters('should add classes with {.class} dot notation', options), () => {
       src = 'some text {.green}';
       expected = '<p class="green">some text</p>\n';
@@ -429,6 +465,25 @@ function describeTestsWithOptions(options, postText) {
       src = '> quote\n{.c}';
       expected = '<blockquote class="c">\n<p>quote</p>\n</blockquote>\n';
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it('should keep a horizontal rule marker as text if the attributes do not fill the rest of the line', () => {
+      for (const line of ['--- {.a} text', '--- {.a} text }', '--- {{template}}', '--- {.a']) {
+        src = replaceDelimiters(line, options);
+        assert.equal(md.render(src), Md().render(src));
+      }
+    });
+
+    it('should use the opening delimiter outside a quoted value on a horizontal rule', () => {
+      src = '--- {title="a{b}c"}';
+      expected = '<hr title="a{b}c">\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should consume the entire inline attribute even with a quoted closing delimiter', () => {
+      src = '*word*{title="a}b"} and `code`{title="c}d"} after';
+      expected = '<p><em title="a}b">word</em> and <code title="c}d">code</code> after</p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
 
     it(replaceDelimiters('should support tables', options), () => {
