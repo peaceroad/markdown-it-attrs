@@ -252,6 +252,20 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
 
+    it('should ignore trailing empty text tokens when choosing the target block', () => {
+      const padded = Md();
+      padded.core.ruler.before('linkify', 'append_empty_text', state => {
+        for (const token of state.tokens) {
+          if (token.type === 'inline') { token.children.push(new state.Token('text', '', 0)); }
+        }
+      });
+      padded.use(attrs, options);
+      for (const input of ['- item {#item}', '- item {#item}\n{#list}', '3. item\n\n{#list start=8}', '--- {#rule}', 'body\n{#body}']) {
+        src = replaceDelimiters(input, options);
+        assert.equal(padded.render(src), md.render(src));
+      }
+    });
+
     it(replaceDelimiters('should add classes with {.class} dot notation', options), () => {
       src = 'some text {.green}';
       expected = '<p class="green">some text</p>\n';

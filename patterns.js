@@ -15,6 +15,10 @@ module.exports = options => {
   const hr = new RegExp('^ {0,3}(?:-{3,}|\\*{3,}|_{3,}) ?(?='
                        + utils.escapeRegExp(options.leftDelimiter) + ')');
 
+  function singleText(children) {
+    return utils.lastChildIndex(children) === 0 && children[0].type === 'text';
+  }
+
   return ([
     {
       /**
@@ -305,7 +309,7 @@ module.exports = options => {
         if (!list || (list.type !== 'ordered_list_open' && list.type !== 'bullet_list_open')) { return; }
         const attrs = utils.getAttrs(tokens[i].children[j].content, 0, options);
         utils.addAttrs(attrs, list);
-        tokens[i].children = tokens[i].children.slice(0, -2);
+        tokens[i].children.splice(j - 1, 2);
       }
     }, {
       /**
@@ -331,7 +335,7 @@ module.exports = options => {
           shift: 2,
           type: 'inline',
           content: onlyAttrs,
-          children: (arr) => arr.length === 1
+          children: singleText
         }, {
           shift: 3,
           type: 'paragraph_close'
@@ -414,7 +418,7 @@ module.exports = options => {
         while (tokens[ii + 1] && tokens[ii + 1].nesting === -1) { ii++; }
         const openingToken = utils.getMatchingOpeningToken(tokens, ii);
         utils.addAttrs(attrs, openingToken);
-        tokens[i].children = tokens[i].children.slice(0, -2);
+        tokens[i].children.splice(j - 1, 2);
       }
     }, {
       /**
@@ -429,7 +433,7 @@ module.exports = options => {
         {
           shift: 1,
           type: 'inline',
-          children: (arr) => arr.length === 1,
+          children: singleText,
           content: (str) => {
             const marker = hr.exec(str);
             return marker !== null && onlyAttrs(str.slice(marker[0].length));

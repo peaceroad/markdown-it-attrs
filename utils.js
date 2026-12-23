@@ -6,6 +6,17 @@
  * @typedef {import('.').DetectingStrRule} DetectingStrRule
  */
 /**
+ * Inline rules may leave empty text tokens after the last visible child.
+ * @param {Token[]} children
+ * @returns {number}
+ */
+exports.lastChildIndex = function (children) {
+  let j = children.length - 1;
+  while (j >= 0 && children[j].type === 'text' && children[j].content === '') { j--; }
+  return j;
+};
+
+/**
  * Read up to the first closing delimiter outside a quoted value. Delimiter
  * checks can omit the output array and must never run attribute filters.
  * @param {string} str

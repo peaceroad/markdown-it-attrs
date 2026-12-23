@@ -2,6 +2,7 @@
 
 const createMarkdownIt = require('markdown-it');
 const patternsConfig = require('./patterns.js');
+const utils = require('./utils.js');
 
 /**
  * @typedef {import('markdown-it')} MarkdownIt
@@ -155,18 +156,7 @@ function test(tokens, i, t) {
     j: null  // position of child
   };
 
-  const ii = t.shift !== undefined
-    ? i + t.shift
-    : t.position;
-
-  if (t.shift !== undefined && ii < 0) {
-    // we should never shift to negative indexes (rolling around to back of array)
-    return res;
-  }
-
-  const token = get(tokens, ii);  // supports negative ii
-
-
+  const token = tokens[i + (t.shift || 0)];
   if (token === undefined) { return res; }
 
   for (const key of Object.keys(t)) {
@@ -184,13 +174,14 @@ function test(tokens, i, t) {
       /** @type {Token[]} */
       const children = token.children;
       if (childTests.every(tt => tt.position !== undefined)) {
-        // positions instead of shifts, do not loop all children
-        match = childTests.every(tt => test(children, tt.position, tt).match);
-        if (match) {
-          // we may need position of child in transform
-          const j = last(childTests).position;
-          res.j = j >= 0 ? j : children.length + j;
-        }
+        // Resolve negative positions relative to the last non-empty child.
+        const end = utils.lastChildIndex(children) + 1;
+        match = childTests.every(tt => {
+          const j = tt.position < 0 ? end + tt.position : tt.position;
+          if (j < 0 || !test(children, j, tt).match) { return false; }
+          res.j = j;
+          return true;
+        });
       } else {
         for (let j = 0; j < children.length; j++) {
           match = childTests.every(tt => test(children, j, tt).match);
@@ -239,24 +230,4 @@ function isArrayOfObjects(arr) {
 
 function isArrayOfFunctions(arr) {
   return Array.isArray(arr) && arr.length && arr.every(i => typeof i === 'function');
-}
-
-/**
- * Get n item of array. Supports negative n, where -1 is last
- * element in array.
- * @param {Token[]} arr
- * @param {number} n
- * @returns {Token=}
- */
-function get(arr, n) {
-  return n >= 0 ? arr[n] : arr[arr.length + n];
-}
-
-/**
- * get last element of array, safe - returns {} if not found
- * @param {DetectingRule[]} arr
- * @returns {DetectingRule}
- */
-function last(arr) {
-  return arr.slice(-1)[0] || {};
 }
