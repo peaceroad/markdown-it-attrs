@@ -319,6 +319,27 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
     });
 
+    it('should attach a list attribute to the list containing the current item', () => {
+      src = '- first\n  - child\n  {.inner}\n- last {.item}\n{.outer}';
+      expected = '<ul class="outer">\n<li>first\n<ul class="inner">\n<li>child</li>\n</ul>\n' +
+        '</li>\n<li class="item">last</li>\n</ul>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it('should return to the correct list at each level of a mixed list', () => {
+      src = '- first\n  1. sub\n     - leaf\n  2. more\n  {.middle}\n- last\n{.outer}';
+      expected = '<ul class="outer">\n<li>first\n<ol class="middle">\n<li>sub\n' +
+        '<ul>\n<li>leaf</li>\n</ul>\n</li>\n<li>more</li>\n</ol>\n</li>\n<li>last</li>\n</ul>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it('should distinguish a child item from a later parent item inside a quote', () => {
+      src = '> 1. first\n>    - child\n> {.inner}\n> 2. next\n> {.outer}';
+      expected = '<blockquote>\n<ol class="outer">\n<li>first\n<ul class="inner">\n' +
+        '<li>child</li>\n</ul>\n</li>\n<li>next</li>\n</ol>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
     it(replaceDelimiters('should work with nested inline elements', options), () => {
       src = '- **bold *italics*{.blue}**{.green}';
       expected = '<ul>\n';

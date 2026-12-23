@@ -307,14 +307,14 @@ module.exports = options => {
        * @param {!number} j
        */
       transform: (tokens, i, j) => {
-        const token = tokens[i].children[j];
-        const content = token.content;
-        const attrs = utils.getAttrs(content, 0, options);
-        let ii = i - 2;
-        while (tokens[ii - 1] &&
-          tokens[ii - 1].type !== 'ordered_list_open' &&
-          tokens[ii - 1].type !== 'bullet_list_open') { ii--; }
-        utils.addAttrs(attrs, tokens[ii - 1]);
+        // Skip earlier siblings and their closed lists to reach this item's parent.
+        const itemLevel = tokens[i - 2].level;
+        let parent = i - 3;
+        while (parent >= 0 && tokens[parent].level >= itemLevel) { parent--; }
+        const list = tokens[parent];
+        if (!list || (list.type !== 'ordered_list_open' && list.type !== 'bullet_list_open')) { return; }
+        const attrs = utils.getAttrs(tokens[i].children[j].content, 0, options);
+        utils.addAttrs(attrs, list);
         tokens[i].children = tokens[i].children.slice(0, -2);
       }
     }, {
