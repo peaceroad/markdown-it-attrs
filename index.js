@@ -1,17 +1,16 @@
 'use strict';
 
-const createMarkdownIt = require('markdown-it');
 const patternsConfig = require('./patterns.js');
 const utils = require('./utils.js');
 
 /**
- * @typedef {import('markdown-it')} MarkdownIt
+ * @typedef {import('markdown-it').MarkdownIt} MarkdownIt
  *
- * @typedef {import('markdown-it/lib/rules_core/state_core.mjs').default} StateCore
+ * @typedef {import('markdown-it').StateCore} StateCore
  *
- * @typedef {import('markdown-it/lib/token.mjs').default} Token
+ * @typedef {import('markdown-it').Token} Token
  *
- * @typedef {import('markdown-it/lib/token.mjs').Nesting} Nesting
+ * @typedef {Token['nesting']} Nesting
  *
  * @typedef {Object} Options
  * @property {!string} leftDelimiter left delimiter, default is `{`(left curly bracket)
@@ -115,13 +114,12 @@ module.exports = function attributes(md, options_) {
 
   md.core.ruler.before('linkify', 'curly_attributes', curlyAttrs);
 
-  // Install a fence renderer to place attrs on <pre> instead of <code>.
-  // Do this only when enabled and no custom fence renderer is already present.
-  const defaultFence = createMarkdownIt().renderer.rules.fence;
+  // Compare against the host's renderer. ESM, CommonJS and browser builds
+  // each have their own default fence function.
+  const Renderer = md.constructor.Renderer || md.renderer.constructor;
   const currentFence = md.renderer.rules.fence;
-  const hasCustomFence = typeof currentFence === 'function' && currentFence !== defaultFence;
-
-  if (options.fenceAttrsOnPre && !hasCustomFence && typeof currentFence === 'function') {
+  if (options.fenceAttrsOnPre && typeof currentFence === 'function' &&
+      currentFence === new Renderer().rules.fence) {
     md.renderer.rules.fence = function (tokens, idx, mdOptions, env, slf) {
       const token = tokens[idx];
       const savedAttrs = token.attrs ? token.attrs.slice() : null;

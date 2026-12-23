@@ -5,7 +5,7 @@ const Md = require('markdown-it');
 const container = require('markdown-it-container');
 const implicitFigures = require('markdown-it-implicit-figures');
 const katex = require('markdown-it-katex');
-const multimdTable = require('markdown-it-multimd-table');
+const multimdTable = require('@peaceroad/markdown-it-multimd-table');
 const attrs = require('./');
 const utils = require('./utils.js');
 
@@ -65,6 +65,13 @@ describe('markdown-it-attrs fence renderer', () => {
     const src = '```js {data-file="index.js"}\nfoo();\n```';
     const res = md.render(src);
     assert.equal(res, '<pre data-file="index.js"><code class="language-js">foo();\n</code></pre>\n');
+  });
+
+  it('should recognize the built-in fence from another markdown-it build', () => {
+    const BrowserMarkdownIt = require('markdown-it/browser');
+    const md = new BrowserMarkdownIt().use(attrs);
+    const src = '~~~js {.demo}\nx\n~~~';
+    assert.equal(md.render(src), '<pre class="demo"><code class="language-js">x\n</code></pre>\n');
   });
 
   it('should keep language class on <code> with no attrs', () => {

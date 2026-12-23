@@ -28,8 +28,8 @@ const options: markdownItAttrs.Options = {
 };
 md.use(markdownItAttrs, options);
 
-// Verify the plugin function signature is compatible with MarkdownIt.PluginWithOptions
-const plugin: MarkdownIt.PluginWithOptions<markdownItAttrs.Options> = markdownItAttrs;
+// Verify the plugin signature with markdown-it's own types.
+const plugin: (parser: typeof md, options?: markdownItAttrs.Options) => void = markdownItAttrs;
 md.use(plugin, options);
 
 export {};

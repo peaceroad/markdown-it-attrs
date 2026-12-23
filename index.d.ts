@@ -13,6 +13,10 @@ declare namespace markdownItAttrs {
   }
 }
 
-declare function markdownItAttrs(md: MarkdownIt, options?: markdownItAttrs.Options): void;
+// @types/markdown-it 14 exposes different parser types for require and import.
+type MarkdownItConstructor = typeof MarkdownIt |
+  typeof import('markdown-it', { with: { 'resolution-mode': 'import' } }).default;
+
+declare function markdownItAttrs(md: InstanceType<MarkdownItConstructor>, options?: markdownItAttrs.Options): void;
 
 export = markdownItAttrs;

@@ -1,5 +1,5 @@
 const md = require('markdown-it')();
-const markdownItAttrs = require('markdown-it-attrs');
+const markdownItAttrs = require('./');
 
 md.use(markdownItAttrs);
 
