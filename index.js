@@ -30,6 +30,7 @@ const utils = require('./utils.js');
  * @typedef {Object} CurlyAttrsPattern
  * @property {string} name
  * @property {DetectingRule[]} tests
+ * @property {boolean=} terminal Stop matching this token after processing its block suffix.
  * @property {(tokens: Token[], i: number, j?: number) => void} transform
  *
  * @typedef {Object} MatchedResult
@@ -106,6 +107,7 @@ module.exports = function attributes(md, options_) {
               console.error(error.stack);
             }
           }
+          if (pattern.terminal) { break; }
         }
       }
     }

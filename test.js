@@ -252,6 +252,57 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
 
+    it('should only consume the last standalone attribute line', () => {
+      for (const prefix of ['', 'body\n', 'body\n{.earlier}\n']) {
+        src = prefix + '{.x #first}\n{.y #last}';
+        expected = '<p class="y" id="last">' + prefix + '{.x #first}</p>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      }
+    });
+
+    it('should only consume the final group targeting the same paragraph', () => {
+      for (const separator of [' ', '\n']) {
+        src = 'body {.x #first}' + separator + '{.y #last}';
+        expected = '<p class="y" id="last">body {.x #first}</p>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      }
+    });
+
+    it('should not fall back to earlier groups when filtering the final group', () => {
+      md = Md().use(attrs, Object.assign({}, options, {
+        allowedAttributeValues: ['x', 'y', 'first']
+      }));
+      src = '**body**{.x} {.x #first}\n{.y #last}';
+      expected = '<p class="y"><strong class="x">body</strong> {.x #first}</p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      for (const body of ['body {.x #first}', 'body\n{.x}']) {
+        src = body + '\n{.ignored}';
+        expected = '<p>' + body + '</p>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      }
+    });
+
+    it('should preserve the earlier standalone line in a list item', () => {
+      src = '- a\n- b\n{.x}\n{.y}';
+      expected = '<ul class="y">\n<li>a</li>\n<li>b\n{.x}</li>\n</ul>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should not parse a second item suffix on a hidden paragraph', () => {
+      src = '1. item {.x} {.y}';
+      expected = '<ol>\n<li class="y">item {.x}</li>\n</ol>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should keep a quote and its paragraph as separate targets', () => {
+      src = '> body {.x #first}\n> {.y #last}';
+      expected = '<blockquote class="y" id="last">\n<p class="x" id="first">body</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+      src = '> body\n> {.x}\n> {.y}';
+      expected = '<blockquote class="y">\n<p>body\n{.x}</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
     it('should keep attribute-like text before a continuation on the next line', () => {
       const plain = Md({ breaks: true });
       md = Md({ breaks: true }).use(attrs, options);
@@ -519,7 +570,10 @@ function describeTestsWithOptions(options, postText) {
 
     it('should leave multiline paragraphs after a table to the normal paragraph rules', () => {
       const table = '| h |\n|---|\n| c |\n\n';
-      for (const text of ['{.x}\n{.y}', '{#first}\n{#last}', 'body {.x}\n{.y}', '{.x}\nbody {.y}', '{.x\nbody}']) {
+      src = table + '{.x}\n{.y}';
+      expected = md.render(table) + '<p class="y">{.x}</p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      for (const text of ['{#first}\n{#last}', 'body {.x}\n{.y}', '{.x}\nbody {.y}', '{.x\nbody}']) {
         const paragraph = replaceDelimiters(text, options);
         assert.equal(md.render(table + paragraph), md.render(table) + md.render(paragraph));
       }

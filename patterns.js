@@ -16,6 +16,11 @@ module.exports = options => {
   const hr = new RegExp('^ {0,3}(?:-{3,}|\\*{3,}|_{3,}) ?(?='
                        + utils.escapeRegExp(options.leftDelimiter) + ')');
 
+  const attributeLine = [
+    { position: -2, type: 'softbreak' },
+    { position: -1, type: 'text', content: onlyAttrs }
+  ];
+
   function singleText(children) {
     return utils.lastChildIndex(children) === 0 && children[0].type === 'text';
   }
@@ -24,6 +29,17 @@ module.exports = options => {
     const start = utils.findLeftDelimiter(token.content, options);
     utils.addAttrs(utils.getAttrs(token.content, start, options), target);
     token.content = token.content.slice(0, token.content[start - 1] === ' ' ? start - 1 : start);
+  }
+
+  function applyAttributeLine(children, j, localTarget, lineTarget) {
+    const previous = children[j - 2];
+    // A body suffix can still target a different element, such as the item inside a list.
+    if (localTarget !== lineTarget && previous && previous.type === 'text' &&
+        hasSuffix(previous.content) && !onlyAttrs(previous.content)) {
+      applySuffix(previous, localTarget);
+    }
+    utils.addAttrs(utils.getAttrs(children[j].content, 0, options), lineTarget);
+    children.splice(j - 1, 2);
   }
 
   return ([
@@ -284,6 +300,7 @@ module.exports = options => {
        * {.a}
        */
       name: 'list softbreak',
+      terminal: true,
       tests: [
         {
           shift: -2,
@@ -291,16 +308,7 @@ module.exports = options => {
         }, {
           shift: 0,
           type: 'inline',
-          children: [
-            {
-              position: -2,
-              type: 'softbreak'
-            }, {
-              position: -1,
-              type: 'text',
-              content: onlyAttrs
-            }
-          ]
+          children: attributeLine
         }
       ],
       /**
@@ -313,9 +321,7 @@ module.exports = options => {
         while (parent >= 0 && tokens[parent].level >= itemLevel) { parent--; }
         const list = tokens[parent];
         if (!list || (list.type !== 'ordered_list_open' && list.type !== 'bullet_list_open')) { return; }
-        const attrs = utils.getAttrs(tokens[i].children[j].content, 0, options);
-        utils.addAttrs(attrs, list);
-        tokens[i].children.splice(j - 1, 2);
+        applyAttributeLine(tokens[i].children, j, tokens[i - 2], list);
       }
     }, {
       /**
@@ -360,6 +366,7 @@ module.exports = options => {
        * - end of {.list-item}
        */
       name: 'list item end',
+      terminal: true,
       tests: [
         {
           shift: -2,
@@ -382,20 +389,12 @@ module.exports = options => {
        * {.cls}
        */
       name: '\n{.a} softbreak then curly in start',
+      terminal: true,
       tests: [
         {
           shift: 0,
           type: 'inline',
-          children: [
-            {
-              position: -2,
-              type: 'softbreak'
-            }, {
-              position: -1,
-              type: 'text',
-              content: onlyAttrs
-            }
-          ]
+          children: attributeLine
         }, {
           shift: 1,
           nesting: -1
@@ -405,14 +404,11 @@ module.exports = options => {
        * @param {!number} j
        */
       transform: (tokens, i, j) => {
-        const token = tokens[i].children[j];
-        const attrs = utils.getAttrs(token.content, 0, options);
         // find last closing tag
         let ii = i + 1;
         while (tokens[ii + 1] && tokens[ii + 1].nesting === -1) { ii++; }
         const openingToken = utils.getMatchingOpeningToken(tokens, ii);
-        utils.addAttrs(attrs, openingToken);
-        tokens[i].children.splice(j - 1, 2);
+        applyAttributeLine(tokens[i].children, j, tokens[i - 1], openingToken);
       }
     }, {
       /**

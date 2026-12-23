@@ -180,6 +180,23 @@ Output:
 ```
 
 ## Ambiguity
+When several groups in a paragraph target the same block, only the final group supplies attributes. Earlier groups remain visible as text, even when the final group is on a separate line. To apply several classes, put them in one group, such as `{.one .two}`.
+
+```md
+{.one}
+{.two}
+
+body {.one #first}
+{.two #last}
+```
+
+```html
+<p class="two">{.one}</p>
+<p class="two" id="last">body {.one #first}</p>
+```
+
+Groups targeting different elements still apply separately. For example, `- item {.item}` followed by `{.list}` on the next line styles the `<li>` and its `<ul>` respectively.
+
 When class can be applied to both inline or block element, inline element will take precedence:
 ```md
 - list item **bold**{.red}
