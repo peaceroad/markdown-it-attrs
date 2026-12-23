@@ -408,6 +408,9 @@ module.exports = options => {
               content: utils.hasDelimiters('only', options)
             }
           ]
+        }, {
+          shift: 1,
+          nesting: -1
         }
       ],
       /**

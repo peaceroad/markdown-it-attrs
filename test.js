@@ -743,15 +743,24 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(mdNav.render(src), expected);
     });
 
+    it('should leave block attributes untouched in inline mode without reporting errors', () => {
+      md = Md().use(attrs, Object.assign({}, options, {
+        errorHandler: error => { throw error; }
+      }));
+      for (const separator of ['', ' ', '\n']) {
+        src = replaceDelimiters('body' + separator + '{.note}', options);
+        assert.equal(md.renderInline(src), src);
+        assert.deepEqual(md.parseInline(src, {}), Md().parseInline(src, {}));
+      }
+    });
 
-    it('should not throw when using renderInline with a trailing {.class} (end of block pattern)', () => {
-      // renderInline() produces a token stream containing only the bare `inline` token,
-      // with no surrounding block tokens (no paragraph_open/paragraph_close). The
-      // 'end of block' pattern's transform walks past the end of that array looking
-      // for a block token to attach the attrs to, and crashes.
-      md = Md().use(attrs);
-      src = 'Some text{.text-danger}';
-      assert.doesNotThrow(() => { md.renderInline(src); });
+    it('should still apply inline attributes before an unattached attribute line', () => {
+      md = Md({ breaks: true }).use(attrs, Object.assign({}, options, {
+        errorHandler: error => { throw error; }
+      }));
+      src = '**body**{.bold}\n{#id}';
+      expected = '<strong class="bold">body</strong><br>\n{#id}';
+      assert.equal(md.renderInline(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
   });
 }
