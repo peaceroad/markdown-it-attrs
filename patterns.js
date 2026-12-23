@@ -102,14 +102,13 @@ module.exports = options => {
         }, {
           shift: 2,
           type: 'inline',
-          content: onlyAttrs
+          content: str => !str.includes('\n') && onlyAttrs(str)
         }
       ],
       transform: (tokens, i) => {
         const token = tokens[i + 2];
         const tableOpen = utils.getMatchingOpeningToken(tokens, i);
         const attrs = utils.getAttrs(token.content, 0, options);
-        // add attributes
         utils.addAttrs(attrs, tableOpen);
         // remove <p>{.c}</p>
         tokens.splice(i + 1, 3);

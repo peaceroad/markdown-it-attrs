@@ -517,6 +517,28 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
     });
 
+    it('should leave multiline paragraphs after a table to the normal paragraph rules', () => {
+      const table = '| h |\n|---|\n| c |\n\n';
+      for (const text of ['{.x}\n{.y}', '{#first}\n{#last}', 'body {.x}\n{.y}', '{.x}\nbody {.y}', '{.x\nbody}']) {
+        const paragraph = replaceDelimiters(text, options);
+        assert.equal(md.render(table + paragraph), md.render(table) + md.render(paragraph));
+      }
+    });
+
+    it('should still apply a single attribute line to a table', () => {
+      const table = '| h |\n|---|\n| c |\n\n';
+      src = table + '{.x .y title="a}b"}';
+      expected = md.render(table).replace('<table>', '<table class="x y" title="a}b">');
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should keep a paragraph containing body text between attribute lines after a table', () => {
+      const table = '| h |\n|---|\n| c |\n\n';
+      src = table + '{.one}\nbody\n{.two}';
+      expected = md.render(table) + '<p class="two">{.one}\nbody</p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
     it('should keep a horizontal rule marker as text if the attributes do not fill the rest of the line', () => {
       for (const line of ['--- {.a} text', '--- {.a} text }', '--- {{template}}', '--- {.a']) {
         src = replaceDelimiters(line, options);
