@@ -27,6 +27,8 @@ const options: markdownItAttrs.Options = {
   rightDelimiter: ']]',
 };
 md.use(markdownItAttrs, options);
+markdownItAttrs(md);
+markdownItAttrs(md, options);
 
 // Verify the plugin signature with markdown-it's own types.
 const plugin: (parser: typeof md, options?: markdownItAttrs.Options) => void = markdownItAttrs;

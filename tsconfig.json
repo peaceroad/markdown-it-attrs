@@ -2,10 +2,11 @@
   "compilerOptions": {
     "strict": true,
     "noEmit": true,
-    "moduleResolution": "node10",
-    "ignoreDeprecations": "6.0",
-    "module": "commonjs",
+    "moduleResolution": "NodeNext",
+    "module": "NodeNext",
     "target": "es6"
   },
-  "include": ["test-types.ts"]
+  "include": [
+    "test-types.ts"
+  ]
 }
