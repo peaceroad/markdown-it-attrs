@@ -1,6 +1,6 @@
 {
   "name": "@peaceroad/markdown-it-attrs",
-  "version": "5.0.1-p7d.1",
+  "version": "5.0.1-p7d.2",
   "description": "Fork of markdown-it-attrs with fixes for nested lists, attribute delimiters and block boundaries.",
   "main": "index.js",
   "types": "index.d.ts",

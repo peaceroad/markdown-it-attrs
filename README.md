@@ -79,7 +79,7 @@ Output:
 ## Install
 
 ```sh
-npm install markdown-it@15.2.1 @peaceroad/markdown-it-attrs@5.0.1-p7d.1
+npm install markdown-it@15.2.1 @peaceroad/markdown-it-attrs@5.0.1-p7d.2
 ```
 
 ## Support
