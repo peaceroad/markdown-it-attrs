@@ -579,6 +579,13 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
     });
 
+    it('should keep repeated list attributes on the active parent across child lists', () => {
+      src = '1. first\n{#a .one}\n   - child\n   {.inner}\n2. second\n{#b .two}\n   - child\n3. last\n{#c .three}';
+      expected = '<ol id="c" class="one two three">\n<li>first\n<ul class="inner">\n<li>child</li>\n' +
+        '</ul>\n</li>\n<li>second\n<ul>\n<li>child</li>\n</ul>\n</li>\n<li>last</li>\n</ol>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
     it('should return to the correct list at each level of a mixed list', () => {
       src = '- first\n  1. sub\n     - leaf\n  2. more\n  {.middle}\n- last\n{.outer}';
       expected = '<ul class="outer">\n<li>first\n<ol class="middle">\n<li>sub\n' +

@@ -329,14 +329,10 @@ module.exports = options => {
       ],
       /**
        * @param {!number} j
+       * @param {import('.').Token=} list
        */
-      transform: (tokens, i, j) => {
-        // Skip earlier siblings and their closed lists to reach this item's parent.
-        const itemLevel = tokens[i - 2].level;
-        let parent = i - 3;
-        while (parent >= 0 && tokens[parent].level >= itemLevel) { parent--; }
-        const list = tokens[parent];
-        if (!list || (list.type !== 'ordered_list_open' && list.type !== 'bullet_list_open')) { return; }
+      transform: (tokens, i, j, list) => {
+        if (!list || list.level + 1 !== tokens[i - 2].level) { return; }
         applyAttributeLine(tokens[i].children, j, tokens[i - 2], list);
       }
     }, {
