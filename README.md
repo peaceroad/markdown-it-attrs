@@ -1,5 +1,7 @@
 # markdown-it-attrs [![GitHub actions](https://github.com/arve0/markdown-it-attrs/workflows/ci/badge.svg)](https://github.com/arve0/markdown-it-attrs/actions) [![npm version](https://badge.fury.io/js/markdown-it-attrs.svg)](http://badge.fury.io/js/markdown-it-attrs) [![Coverage Status](https://coveralls.io/repos/github/arve0/markdown-it-attrs/badge.svg?branch=master)](https://coveralls.io/github/arve0/markdown-it-attrs?branch=master) <!-- omit in toc -->
 
+[p7d changes and compatibility](./docs/p7d.md) for this fork of [markdown-it-attrs 5.0.1](https://github.com/arve0/markdown-it-attrs).
+
 Add classes, identifiers and attributes to your markdown with `{.class #identifier attr=value attr2="spaced value"}` curly brackets, similar to [pandoc's header attributes](http://pandoc.org/README.html#extension-header_attributes).
 
 # Table of contents <!-- omit in toc -->
@@ -180,23 +182,6 @@ Output:
 ```
 
 ## Ambiguity
-When several groups in a paragraph target the same block, only the final group supplies attributes. Earlier groups remain visible as text, even when the final group is on a separate line. To apply several classes, put them in one group, such as `{.one .two}`.
-
-```md
-{.one}
-{.two}
-
-body {.one #first}
-{.two #last}
-```
-
-```html
-<p class="two">{.one}</p>
-<p class="two" id="last">body {.one #first}</p>
-```
-
-Groups targeting different elements still apply separately. For example, `- item {.item}` followed by `{.list}` on the next line styles the `<li>` and its `<ul>` respectively.
-
 When class can be applied to both inline or block element, inline element will take precedence:
 ```md
 - list item **bold**{.red}
@@ -234,7 +219,7 @@ Output:
 </ul>
 ```
 
-An attribute line immediately after a list item applies to the `<ul>` or `<ol>` containing that item. After a nested item, it applies to the child list. After another item at the parent level, it applies to the parent list. To target the outer list directly after the last nested item, leave a blank line before the attributes.
+If you have nested lists, curlys after new lines will apply to the nearest `<ul>` or `<ol>`. You may force it to apply to the outer `<ul>` by adding curly below on a paragraph by its own:
 ```md
 - item
   - nested item {.a}
