@@ -8,10 +8,11 @@
 /**
  * Inline rules may leave empty text tokens after the last visible child.
  * @param {Token[]} children
+ * @param {number} [end] Exclusive end of the range to search.
  * @returns {number}
  */
-exports.lastChildIndex = function (children) {
-  let j = children.length - 1;
+exports.lastChildIndex = function (children, end = children.length) {
+  let j = end - 1;
   while (j >= 0 && children[j].type === 'text' && children[j].content === '') { j--; }
   return j;
 };

@@ -32,11 +32,17 @@ module.exports = options => {
   }
 
   function applyAttributeLine(children, j, localTarget, lineTarget) {
-    const previous = children[j - 2];
-    // A body suffix can still target a different element, such as the item inside a list.
-    if (localTarget !== lineTarget && previous && previous.type === 'text' &&
-        hasSuffix(previous.content) && !onlyAttrs(previous.content)) {
-      applySuffix(previous, localTarget);
+    if (localTarget !== lineTarget) {
+      const i = utils.lastChildIndex(children, j - 1);
+      const token = children[i];
+      if (token && token.type === 'text' && hasSuffix(token.content)) {
+        // An entity or escape can put the suffix in its own token on the same line.
+        const previous = children[utils.lastChildIndex(children, i)];
+        const startsLine = !previous || previous.type === 'softbreak' || previous.type === 'hardbreak';
+        if (!startsLine || !onlyAttrs(token.content)) {
+          applySuffix(token, localTarget);
+        }
+      }
     }
     utils.addAttrs(utils.getAttrs(children[j].content, 0, options), lineTarget);
     children.splice(j - 1, 2);

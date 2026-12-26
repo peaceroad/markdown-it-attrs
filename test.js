@@ -351,6 +351,59 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
 
+    it('should keep the item suffix when a list attribute line follows', () => {
+      for (const [text, body] of [
+        ['Text', 'Text'], ['Text ', 'Text'], ['Text&#32;', 'Text '],
+        ['Text&#x20;', 'Text '], ['Text&amp;', 'Text&amp;'], ['Text\\*', 'Text*']
+      ]) {
+        src = '- ' + text + '{.item}';
+        const item = '<li class="item">' + body + '</li>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), '<ul>\n' + item + '</ul>\n', src);
+        src += '\n{.list}';
+        assert.equal(md.render(replaceDelimiters(src, options)), '<ul class="list">\n' + item + '</ul>\n', src);
+      }
+    });
+
+    it('should respect an escaped opening delimiter and an inline target before a list attribute', () => {
+      for (const [body, html] of [
+        ['Text&amp;\\{.item}', 'Text&amp;{.item}'],
+        ['Text\\*\\{.item}', 'Text*{.item}'],
+        ['**Text**{.item}', '<strong class="item">Text</strong>']
+      ]) {
+        src = '- ' + body + '\n{.list}';
+        expected = '<ul class="list">\n<li>' + html + '</li>\n</ul>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options), src);
+      }
+    });
+
+    it('should distinguish a split paragraph suffix from a standalone group in a quote', () => {
+      src = '> Text&amp;{.p}\n> {.q}';
+      expected = '<blockquote class="q">\n<p class="p">Text&amp;</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+      src = 'Text&amp;{.p}\n{.last}';
+      expected = '<p class="last">Text&amp;{.p}</p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should ignore empty text around a suffix without crossing line breaks', () => {
+      md.core.ruler.before('curly_attributes', 'pad_group', state => {
+        const children = state.tokens.find(t => t.type === 'inline').children;
+        const group = children.length - 3;
+        children.splice(group + 1, 0, new state.Token('text', '', 0));
+        children.splice(group, 0, new state.Token('text', '', 0));
+      });
+      for (const [input, item] of [
+        ['Text&#32;{.i}', '<li class="i">Text </li>'],
+        ['{.i}', '<li>{.i}</li>'],
+        ['Text\n{.i}', '<li>Text\n{.i}</li>'],
+        ['Text  \n{.i}', '<li>Text<br>\n{.i}</li>']
+      ]) {
+        src = '- ' + input + '\n{.list}';
+        expected = '<ul class="list">\n' + item + '\n</ul>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options), src);
+      }
+    });
+
     it('should not parse a second item suffix on a hidden paragraph', () => {
       src = '1. item {.x} {.y}';
       expected = '<ol>\n<li class="y">item {.x}</li>\n</ol>\n';
