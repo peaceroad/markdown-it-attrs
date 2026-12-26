@@ -124,24 +124,67 @@ module.exports = function attributes(md, options_) {
   if (options.fenceAttrsOnPre && !hasCustomFence && typeof currentFence === 'function') {
     md.renderer.rules.fence = function (tokens, idx, mdOptions, env, slf) {
       const token = tokens[idx];
-      const savedAttrs = token.attrs ? token.attrs.slice() : null;
-
-      // Temporarily remove user attrs so the built-in renderer does not place
-      // them on <code>.
-      token.attrs = null;
-      const result = currentFence(tokens, idx, mdOptions, env, slf);
-      token.attrs = savedAttrs;
-
-      if (!savedAttrs || savedAttrs.length === 0) {
-        return result;
+      const savedAttrs = token.attrs;
+      if (!savedAttrs || !savedAttrs.length) {
+        return currentFence(tokens, idx, mdOptions, env, slf);
       }
 
-      // Inject user attrs into the opening <pre> tag.
-      const attrsStr = slf.renderAttrs(token);
-      return result.replace(/^<pre([ >])/, (_, ch) => `<pre${attrsStr}${ch}`);
+      // Let the host format the language on <code> without the <pre> attributes.
+      let result;
+      try {
+        token.attrs = null;
+        result = currentFence(tokens, idx, mdOptions, env, slf);
+      } finally {
+        token.attrs = savedAttrs;
+      }
+      return addPreAttrs(result, token, slf);
     };
   }
 };
+
+// A highlighter can supply its own wrapper. Only inspect its opening tag.
+function addPreAttrs(html, token, renderer) {
+  if (html.startsWith('<pre>')) {
+    return '<pre' + renderer.renderAttrs(token) + html.slice(4);
+  }
+  if (!/^<pre[\t\n\f\r ]/.test(html)) { return html; }
+
+  const extra = new Map(token.attrs.map(pair => [pair[0].toLowerCase(), pair]));
+  const attr = /[\t\n\f\r ]+([^\t\n\f\r "'<>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?/y;
+  const end = /[\t\n\f\r ]*>/y;
+  let pos = 4;
+  let opening = '<pre';
+  while (pos < html.length) {
+    end.lastIndex = pos;
+    if (end.test(html)) {
+      return opening + renderer.renderAttrs({ attrs: Array.from(extra.values()) }) + html.slice(pos);
+    }
+    attr.lastIndex = pos;
+    const match = attr.exec(html);
+    if (!match) { return html; }
+    pos = attr.lastIndex;
+    const name = match[1].toLowerCase();
+    const incoming = extra.get(name);
+    if (!incoming) {
+      opening += match[0];
+    } else if (name === 'class' || name === 'style') {
+      // The wrapper value is already HTML. Escape only the new text and any
+      // literal double quotes from a single-quoted wrapper attribute.
+      const current = (match[2] || match[3] || match[4] || '').replace(/"/g, '&quot;');
+      const value = utils.escapeHtml(incoming[1]);
+      let merged;
+      if (name === 'class') {
+        merged = Array.from(new Set((current + ' ' + value).split(/[\t\n\f\r ]+/).filter(Boolean))).join(' ');
+      } else {
+        merged = current && value ? current + (current.trim().endsWith(';') ? ' ' : '; ') + value : current || value;
+      }
+      opening += ' ' + name + '="' + merged + '"';
+      extra.delete(name);
+    }
+    // A single-valued attribute from the fence replaces the wrapper's value.
+  }
+  return html;
+}
 
 /**
  * Test if t matches token stream.
