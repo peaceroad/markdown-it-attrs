@@ -614,6 +614,23 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
     });
 
+    it('should remove at most one ASCII space before a block suffix', () => {
+      for (const [input, output] of [
+        ['Text{.p}', '<p class="p">Text</p>'],
+        ['Text {.p}', '<p class="p">Text</p>'],
+        ['Text  {.p}', '<p class="p">Text </p>'],
+        ['**bold** text   {.p}', '<p class="p"><strong>bold</strong> text  </p>'],
+        ['Text&#32;  {.p}', '<p class="p">Text  </p>'],
+        ['Text\t{.p}', '<p class="p">Text\t</p>'],
+        ['Text\u3000{.p}', '<p class="p">Text\u3000</p>'],
+        ['- item  {.i}\n{.l}', '<ul class="l">\n<li class="i">item </li>\n</ul>'],
+        ['Text  \n{.p}', '<p class="p">Text<br>\n</p>']
+      ]) {
+        src = replaceDelimiters(input, options);
+        assert.equal(md.render(src), output + '\n', src);
+      }
+    });
+
     it(replaceDelimiters('should not trim unrelated white space', options), () => {
       src = '- **bold** text {.red}';
       expected = '<ul>\n';
@@ -1264,7 +1281,7 @@ function describeTestsWithOptions(options, postText) {
       md = Md().use(attrs, Object.assign({}, options, {
         errorHandler: error => { throw error; }
       }));
-      for (const separator of ['', ' ', '\n']) {
+      for (const separator of ['', ' ', '  ', '\n']) {
         src = replaceDelimiters('body' + separator + '{.note}', options);
         assert.equal(md.renderInline(src), src);
         assert.deepEqual(md.parseInline(src, {}), Md().parseInline(src, {}));
