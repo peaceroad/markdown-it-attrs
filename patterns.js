@@ -25,6 +25,18 @@ module.exports = options => {
     return utils.lastChildIndex(children) === 0 && children[0].type === 'text';
   }
 
+  // The final line matched attributeLine. Each earlier line must be a single group.
+  function onlyAttributeLines(children, j) {
+    let end = j - 1;
+    while (end >= 0) {
+      if (children[end].type !== 'softbreak') { return false; }
+      const i = utils.lastChildIndex(children, end);
+      if (i < 0 || children[i].type !== 'text' || !onlyAttrs(children[i].content)) { return false; }
+      end = utils.lastChildIndex(children, i);
+    }
+    return true;
+  }
+
   function applySuffix(token, target) {
     const start = utils.findLeftDelimiter(token.content, options);
     utils.addAttrs(utils.getAttrs(token.content, start, options), target);
@@ -411,8 +423,12 @@ module.exports = options => {
         // find last closing tag
         let ii = i + 1;
         while (tokens[ii + 1] && tokens[ii + 1].nesting === -1) { ii++; }
-        const openingToken = utils.getMatchingOpeningToken(tokens, ii);
-        applyAttributeLine(tokens[i].children, j, tokens[i - 1], openingToken);
+        const paragraph = tokens[i - 1];
+        const children = tokens[i].children;
+        // Keep an attribute-only paragraph local even when its container closes next.
+        const target = ii > i + 1 && paragraph.type === 'paragraph_open' && onlyAttributeLines(children, j)
+          ? paragraph : utils.getMatchingOpeningToken(tokens, ii);
+        applyAttributeLine(children, j, paragraph, target);
       }
     }, {
       /**

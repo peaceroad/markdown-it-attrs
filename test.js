@@ -695,6 +695,39 @@ function describeTestsWithOptions(options, postText) {
       }
     });
 
+    it('should keep an attribute-only paragraph inside its list item after a table', () => {
+      const table = '| h |\n|---|\n| c |';
+      const prefix = '3. parent\n\n   ' + table.replace(/\n/g, '\n   ') + '\n\n   ';
+      const start = '<ol start="3">\n<li>\n<p>parent</p>\n' + Md().render(table);
+      for (const [tail, html] of [
+        ['', ''], ['\n4. next', '</li>\n<li>\n<p>next</p>\n'], ['\n\n   more', '<p>more</p>\n']
+      ]) {
+        src = prefix + '{.one}\n   {#last start=8}' + tail;
+        expected = start + '<p id="last" start="8">{.one}</p>\n' + html + '</li>\n</ol>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      }
+      src = prefix + '{.one #last}';
+      expected = start.replace('<table>', '<table class="one" id="last">') + '</li>\n</ol>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it('should keep repeated attribute lines on their paragraph inside nested blocks', () => {
+      src = '> - item\n>\n>   {.one}\n>   {title="a}b"}\n>   {.last #local}';
+      expected = '<blockquote>\n<ul>\n<li>\n<p>item</p>\n<p class="last" id="local">{.one}\n' +
+        '{title=&quot;a}b&quot;}</p>\n</li>\n</ul>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      md = Md().use(attrs, Object.assign({}, options, { allowedAttributes: ['id'] }));
+      src = '> {.one #first}\n> {.last}';
+      expected = '<blockquote>\n<p>{.one #first}</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should still target the container when the paragraph has body text', () => {
+      src = '> {.one}\n> text\n> {.two}\n> {.quote}';
+      expected = '<blockquote class="quote">\n<p>{.one}\ntext\n{.two}</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
     it('should still apply a single attribute line to a table', () => {
       const table = '| h |\n|---|\n| c |\n\n';
       src = table + '{.x .y title="a}b"}';
