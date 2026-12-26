@@ -160,7 +160,7 @@ module.exports = options => {
         let n = i;
         while (--n) {
           if (tokens[n] === tr) {
-            tokens[n - 1].meta = Object.assign({}, tokens[n + 2].meta, { colsnum });
+            tokens[n - 1].meta = Object.assign({}, tokens[n - 1].meta, { colsnum });
             break;
           }
           colsnum += (tokens[n].level === th.level && tokens[n].type === th.type) >> 0;
@@ -187,81 +187,79 @@ module.exports = options => {
        * @param {number} i index of the tbody ending
        */
       transform: (tokens, i) => {
-        /** index of the tbody beginning */
-        let idx = i - 2;
-        while (idx > 0 && 'tbody_open' !== tokens[--idx].type);
+        const level = tokens[i].level;
+        let start = i;
+        let owned = false;
+        while (--start >= 0) {
+          const t = tokens[start];
+          if (t.type === 'tbody_open' && t.level === level) { break; }
+          if (t.type === 'td_open' && t.meta && t.meta.attrsSpans) { owned = true; }
+        }
+        if (start < 0) { return; }
+        // MultiMarkdown tables can omit the header or split into several
+        // bodies. Carry the column count across bodies, never the rowspans.
+        const parent = tokens[start - 1];
+        const sep = parent && parent.type === 'table_open' && parent.meta && parent.meta.sep;
+        const width = (tokens[start].meta && tokens[start].meta.colsnum) ||
+          (sep && Array.isArray(sep.aligns) && sep.aligns.length);
+        if (!width) { return; }
+        const next = tokens[i + 1];
+        if (next && next.type === 'tbody_open' && next.level === level) {
+          next.meta = Object.assign({}, next.meta, { colsnum: width });
+        }
+        if (!owned) { return; }
 
-        const calc = (tokens[idx].meta && tokens[idx].meta.colsnum) >> 0;
-        if (calc < 2) { return; }
-
-        const level = tokens[i].level + 2;
-        for (let n = idx; n < i; n++) {
-          if (tokens[n].level > level) { continue; }
-
+        // Track only the rows where occupied columns become free again. A
+        // rowspan can never reach another tbody, even if its value is huge.
+        const releases = new Map();
+        let row = 0;
+        let occupied = 0;
+        let ownedUntil = 0;
+        let remaining = 0;
+        let sourceColumns = 0;
+        let adjust = false;
+        for (let n = start + 1; n < i; n++) {
           const token = tokens[n];
-          const rows = token.hidden ? 0 : token.attrGet('rowspan') >> 0;
-          const cols = token.hidden ? 0 : token.attrGet('colspan') >> 0;
+          if (token.type === 'tr_open' && token.level === level + 1) {
+            row++;
+            occupied -= releases.get(row) || 0;
+            remaining = sourceColumns = width - occupied;
+            adjust = row < ownedUntil;
+            continue;
+          }
+          if (token.type !== 'td_open' || token.level !== level + 2 || token.hidden) { continue; }
 
+          // Other plugins already removed their own covered cells. Only
+          // suppress excess cells when an attrs span also changes this row.
+          if (adjust && remaining <= 0) {
+            do {
+              const part = tokens[n];
+              part.hidden = true;
+              if (part.children) { part.children = []; }
+              if (part.type === 'td_close' && part.level === level + 2) { break; }
+            } while (++n < i);
+            continue;
+          }
+
+          const spans = token.meta && token.meta.attrsSpans;
+          const rows = token.attrGet('rowspan') >> 0;
+          let cols = Math.max(1, token.attrGet('colspan') >> 0);
+          if (spans && spans.colspan && cols > 1) {
+            // Keep the original cap based on source columns. Count the
+            // actual occupied width separately for successive colspans.
+            if (width > 1 && sourceColumns > 0 && cols > sourceColumns) {
+              cols = sourceColumns;
+              token.attrSet('colspan', String(cols));
+            }
+            adjust = true;
+          }
+          sourceColumns--;
+          remaining -= cols;
           if (rows > 1) {
-            let colsnum = calc - (cols > 0 ? cols : 1);
-            for (let k = n, num = rows; k < i, num > 1; k++) {
-              if ('tr_open' == tokens[k].type) {
-                tokens[k].meta = Object.assign({}, tokens[k].meta);
-                if (tokens[k].meta && tokens[k].meta.colsnum) {
-                  colsnum -= 1;
-                }
-                tokens[k].meta.colsnum = colsnum;
-                num--;
-              }
-            }
-          }
-
-          if ('tr_open' == token.type && token.meta && token.meta.colsnum) {
-            const max = token.meta.colsnum;
-            for (let k = n, num = 0; k < i; k++) {
-              if ('td_open' == tokens[k].type) {
-                num += 1;
-              } else if ('tr_close' == tokens[k].type) {
-                break;
-              }
-              num > max && (tokens[k].hidden || hidden(tokens[k]));
-            }
-          }
-
-          if (cols > 1) {
-            /** @type {number[]} index of one row's children */
-            const one = [];
-            /** last index of the row's children */
-            let end = n + 3;
-            /** number of the row's children */
-            let num = calc;
-
-            for (let k = n; k > idx; k--) {
-              if ('tr_open' == tokens[k].type) {
-                num = tokens[k].meta && tokens[k].meta.colsnum || num;
-                break;
-              } else if ('td_open' === tokens[k].type) {
-                one.unshift(k);
-              }
-            }
-
-            for (let k = n + 2; k < i; k++) {
-              if ('tr_close' == tokens[k].type) {
-                end = k;
-                break;
-              } else if ('td_open' == tokens[k].type) {
-                one.push(k);
-              }
-            }
-
-            const off = one.indexOf(n);
-            let real = num - off;
-            real = real > cols ? cols : real;
-            cols > real && token.attrSet('colspan', real + '');
-
-            for (let k = one.slice(num + 1 - calc - real)[0]; k < end; k++) {
-              tokens[k].hidden || hidden(tokens[k]);
-            }
+            const end = row + rows;
+            releases.set(end, (releases.get(end) || 0) + cols);
+            occupied += cols;
+            if (spans && spans.rowspan) { ownedUntil = Math.max(ownedUntil, end); }
           }
         }
       }
@@ -437,6 +435,7 @@ module.exports = options => {
       transform: (tokens, i) => {
         const token = tokens[i];
         token.type = 'hr';
+        token.hidden = false;
         token.tag = 'hr';
         token.nesting = 0;
         const content = tokens[i + 1].content;
@@ -500,20 +499,4 @@ function headingSuffix(children, source) {
     }
   }
   return null;
-}
-
-/**
- * Hidden table's cells and them inline children,
- * specially cast inline's content as empty
- * to prevent that escapes the table's box model
- * @see https://github.com/markdown-it/markdown-it/issues/639
- * @param {import('.').Token} token
- */
-function hidden(token) {
-  token.hidden = true;
-  token.children && token.children.forEach(t => (
-    t.content = '',
-    hidden(t),
-    undefined
-  ));
 }

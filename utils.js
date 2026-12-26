@@ -134,43 +134,30 @@ exports.applyInlineAttrs = function (token, target, options) {
  * @param {Options} options
  */
 function filterAttrs(attrs, options) {
-  const needsFilterAttributes = options.allowedAttributes && options.allowedAttributes.length;
-  const needsFilterAttributeValues = options.allowedAttributeValues && options.allowedAttributeValues.length;
+  const names = options.allowedAttributes;
+  const values = options.allowedAttributeValues;
+  if ((!names || !names.length) && (!values || !values.length)) { return attrs; }
+  return attrs.filter(pair => allowed(pair[0], names) && allowed(pair[1], values));
+}
 
-  if (needsFilterAttributes || needsFilterAttributeValues) {
-    const allowedAttributes = options.allowedAttributes;
-    const allowedAttributeValues = options.allowedAttributeValues;
-    return attrs.filter(function (attrPair) {
-      const attr = attrPair[0];
-      const attrValue = attrPair[1];
-      let attrPassed = !needsFilterAttributes;
-      let attrValuePassed = !needsFilterAttributeValues;
-      /**
-       * @param {AllowedAttribute} allowedAttributeValue
-       */
-      function isAllowedAttributeValue (allowedAttributeValue) {
-        return (attrValue === allowedAttributeValue
-          || (allowedAttributeValue instanceof RegExp && allowedAttributeValue.test(attrValue))
-        );
-      }
-      /**
-       * @param {AllowedAttribute} allowedAttribute
-       */
-      function isAllowedAttribute (allowedAttribute) {
-        return (attr === allowedAttribute
-          || (allowedAttribute instanceof RegExp && allowedAttribute.test(attr))
-        );
-      }
-      if (needsFilterAttributes) {
-        attrPassed = allowedAttributes.some(isAllowedAttribute);
-      }
-      if (needsFilterAttributeValues) {
-        attrValuePassed = allowedAttributeValues.some(isAllowedAttributeValue);
-      }
-      return attrPassed && attrValuePassed;
-    });
-  }
-  return attrs;
+/**
+ * @param {string} value
+ * @param {AllowedAttribute[]} rules
+ */
+function allowed(value, rules) {
+  if (!rules || !rules.length) { return true; }
+  return rules.some(rule => {
+    if (!(rule instanceof RegExp)) { return rule === value; }
+    if (!rule.global && !rule.sticky) { return rule.test(value); }
+    // Each name or value is a separate input. Leave caller-owned state alone.
+    const index = rule.lastIndex;
+    try {
+      rule.lastIndex = 0;
+      return rule.test(value);
+    } finally {
+      rule.lastIndex = index;
+    }
+  });
 }
 
 /**
@@ -188,6 +175,11 @@ exports.addAttrs = function (attrs, token) {
       token.attrJoin('css-module', attrs[j][1]);
     } else {
       token.attrSet(key, attrs[j][1]);
+    }
+    // Other plugins may already have laid out their own table spans.
+    if (token.type === 'td_open' && (key === 'rowspan' || key === 'colspan')) {
+      token.meta = Object.assign({}, token.meta);
+      token.meta.attrsSpans = Object.assign({}, token.meta.attrsSpans, { [key]: true });
     }
   }
   return token;
@@ -361,16 +353,21 @@ function findRightDelimiter (str, start, options) {
  * @returns {number}
  */
 function findLeftDelimiter (str, options) {
+  const left = options.leftDelimiter;
+  const right = options.rightDelimiter;
   let start = -1;
-  let valueInsideQuotes = false;
+  let quoted = false;
+
   for (let i = 0; i < str.length; i++) {
-    if (isUnescapedDoubleQuote(str, i)) {
-      valueInsideQuotes = !valueInsideQuotes;
-      continue;
-    }
-    if (!valueInsideQuotes &&
-      str.slice(i, i + options.leftDelimiter.length) === options.leftDelimiter) {
+    // Quotes in prose, including inch marks, have no effect on later groups.
+    if (start !== -1 && isUnescapedDoubleQuote(str, i)) {
+      if (quoted || str[i - 1] === '=' || str[i - 1] === '.' || str[i - 1] === '#') {
+        quoted = !quoted;
+      }
+    } else if (!quoted && str.startsWith(left, i)) {
       start = i;
+    } else if (!quoted && start !== -1 && str.startsWith(right, i) && i + right.length < str.length) {
+      start = -1;
     }
   }
   return start;

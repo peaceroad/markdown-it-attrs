@@ -132,25 +132,74 @@ module.exports = function attributes(md, options_) {
   if (options.fenceAttrsOnPre && typeof currentFence === 'function' && currentFence === new Renderer().rules.fence) {
     md.renderer.rules.fence = function (tokens, idx, mdOptions, env, slf) {
       var token = tokens[idx];
-      var savedAttrs = token.attrs ? token.attrs.slice() : null;
-
-      // Temporarily remove user attrs so the built-in renderer does not place
-      // them on <code>.
-      token.attrs = null;
-      var result = currentFence(tokens, idx, mdOptions, env, slf);
-      token.attrs = savedAttrs;
-      if (!savedAttrs || savedAttrs.length === 0) {
-        return result;
+      var savedAttrs = token.attrs;
+      if (!savedAttrs || !savedAttrs.length) {
+        return currentFence(tokens, idx, mdOptions, env, slf);
       }
 
-      // Inject user attrs into the opening <pre> tag.
-      var attrsStr = slf.renderAttrs(token);
-      return result.replace(/^<pre([ >])/, function (_, ch) {
-        return "<pre".concat(attrsStr).concat(ch);
-      });
+      // Let the host format the language on <code> without the <pre> attributes.
+      var result;
+      try {
+        token.attrs = null;
+        result = currentFence(tokens, idx, mdOptions, env, slf);
+      } finally {
+        token.attrs = savedAttrs;
+      }
+      return addPreAttrs(result, token, slf);
     };
   }
 };
+
+// A highlighter can supply its own wrapper. Only inspect its opening tag.
+function addPreAttrs(html, token, renderer) {
+  if (html.startsWith('<pre>')) {
+    return '<pre' + renderer.renderAttrs(token) + html.slice(4);
+  }
+  if (!/^<pre[\t\n\f\r ]/.test(html)) {
+    return html;
+  }
+  var extra = new Map(token.attrs.map(function (pair) {
+    return [pair[0].toLowerCase(), pair];
+  }));
+  var attr = new RegExp("[\\t\\n\\f\\r ]+([^\\t\\n\\f\\r \"'<>/=]+)(?:[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:\"([^\"]*)\"|'([^']*)'|([^\\t\\n\\f\\r \"'=<>`]+)))?", "y");
+  var end = new RegExp("[\\t\\n\\f\\r ]*>", "y");
+  var pos = 4;
+  var opening = '<pre';
+  while (pos < html.length) {
+    end.lastIndex = pos;
+    if (end.test(html)) {
+      return opening + renderer.renderAttrs({
+        attrs: Array.from(extra.values())
+      }) + html.slice(pos);
+    }
+    attr.lastIndex = pos;
+    var match = attr.exec(html);
+    if (!match) {
+      return html;
+    }
+    pos = attr.lastIndex;
+    var name = match[1].toLowerCase();
+    var incoming = extra.get(name);
+    if (!incoming) {
+      opening += match[0];
+    } else if (name === 'class' || name === 'style') {
+      // The wrapper value is already HTML. Escape only the new text and any
+      // literal double quotes from a single-quoted wrapper attribute.
+      var current = (match[2] || match[3] || match[4] || '').replace(/"/g, '&quot;');
+      var value = utils.escapeHtml(incoming[1]);
+      var merged = void 0;
+      if (name === 'class') {
+        merged = Array.from(new Set((current + ' ' + value).split(/[\t\n\f\r ]+/).filter(Boolean))).join(' ');
+      } else {
+        merged = current && value ? current + (current.trim().endsWith(';') ? ' ' : '; ') + value : current || value;
+      }
+      opening += ' ' + name + '="' + merged + '"';
+      extra["delete"](name);
+    }
+    // A single-valued attribute from the fence replaces the wrapper's value.
+  }
+  return html;
+}
 
 /**
  * Test if t matches token stream.
@@ -437,7 +486,7 @@ module.exports = function (options) {
       var n = i;
       while (--n) {
         if (tokens[n] === tr) {
-          tokens[n - 1].meta = Object.assign({}, tokens[n + 2].meta, {
+          tokens[n - 1].meta = Object.assign({}, tokens[n - 1].meta, {
             colsnum: colsnum
           });
           break;
@@ -466,74 +515,96 @@ module.exports = function (options) {
      * @param {number} i index of the tbody ending
      */
     transform: function transform(tokens, i) {
-      /** index of the tbody beginning */
-      var idx = i - 2;
-      while (idx > 0 && 'tbody_open' !== tokens[--idx].type);
-      var calc = (tokens[idx].meta && tokens[idx].meta.colsnum) >> 0;
-      if (calc < 2) {
+      var level = tokens[i].level;
+      var start = i;
+      var owned = false;
+      while (--start >= 0) {
+        var t = tokens[start];
+        if (t.type === 'tbody_open' && t.level === level) {
+          break;
+        }
+        if (t.type === 'td_open' && t.meta && t.meta.attrsSpans) {
+          owned = true;
+        }
+      }
+      if (start < 0) {
         return;
       }
-      var level = tokens[i].level + 2;
-      for (var n = idx; n < i; n++) {
-        if (tokens[n].level > level) {
+      // MultiMarkdown tables can omit the header or split into several
+      // bodies. Carry the column count across bodies, never the rowspans.
+      var parent = tokens[start - 1];
+      var sep = parent && parent.type === 'table_open' && parent.meta && parent.meta.sep;
+      var width = tokens[start].meta && tokens[start].meta.colsnum || sep && Array.isArray(sep.aligns) && sep.aligns.length;
+      if (!width) {
+        return;
+      }
+      var next = tokens[i + 1];
+      if (next && next.type === 'tbody_open' && next.level === level) {
+        next.meta = Object.assign({}, next.meta, {
+          colsnum: width
+        });
+      }
+      if (!owned) {
+        return;
+      }
+
+      // Track only the rows where occupied columns become free again. A
+      // rowspan can never reach another tbody, even if its value is huge.
+      var releases = new Map();
+      var row = 0;
+      var occupied = 0;
+      var ownedUntil = 0;
+      var remaining = 0;
+      var sourceColumns = 0;
+      var adjust = false;
+      for (var n = start + 1; n < i; n++) {
+        var token = tokens[n];
+        if (token.type === 'tr_open' && token.level === level + 1) {
+          row++;
+          occupied -= releases.get(row) || 0;
+          remaining = sourceColumns = width - occupied;
+          adjust = row < ownedUntil;
           continue;
         }
-        var token = tokens[n];
-        var rows = token.hidden ? 0 : token.attrGet('rowspan') >> 0;
-        var cols = token.hidden ? 0 : token.attrGet('colspan') >> 0;
+        if (token.type !== 'td_open' || token.level !== level + 2 || token.hidden) {
+          continue;
+        }
+
+        // Other plugins already removed their own covered cells. Only
+        // suppress excess cells when an attrs span also changes this row.
+        if (adjust && remaining <= 0) {
+          do {
+            var part = tokens[n];
+            part.hidden = true;
+            if (part.children) {
+              part.children = [];
+            }
+            if (part.type === 'td_close' && part.level === level + 2) {
+              break;
+            }
+          } while (++n < i);
+          continue;
+        }
+        var spans = token.meta && token.meta.attrsSpans;
+        var rows = token.attrGet('rowspan') >> 0;
+        var cols = Math.max(1, token.attrGet('colspan') >> 0);
+        if (spans && spans.colspan && cols > 1) {
+          // Keep the original cap based on source columns. Count the
+          // actual occupied width separately for successive colspans.
+          if (width > 1 && sourceColumns > 0 && cols > sourceColumns) {
+            cols = sourceColumns;
+            token.attrSet('colspan', String(cols));
+          }
+          adjust = true;
+        }
+        sourceColumns--;
+        remaining -= cols;
         if (rows > 1) {
-          var colsnum = calc - (cols > 0 ? cols : 1);
-          for (var k = n, num = rows; k < i, num > 1; k++) {
-            if ('tr_open' == tokens[k].type) {
-              tokens[k].meta = Object.assign({}, tokens[k].meta);
-              if (tokens[k].meta && tokens[k].meta.colsnum) {
-                colsnum -= 1;
-              }
-              tokens[k].meta.colsnum = colsnum;
-              num--;
-            }
-          }
-        }
-        if ('tr_open' == token.type && token.meta && token.meta.colsnum) {
-          var max = token.meta.colsnum;
-          for (var _k = n, _num = 0; _k < i; _k++) {
-            if ('td_open' == tokens[_k].type) {
-              _num += 1;
-            } else if ('tr_close' == tokens[_k].type) {
-              break;
-            }
-            _num > max && (tokens[_k].hidden || hidden(tokens[_k]));
-          }
-        }
-        if (cols > 1) {
-          /** @type {number[]} index of one row's children */
-          var one = [];
-          /** last index of the row's children */
-          var end = n + 3;
-          /** number of the row's children */
-          var _num2 = calc;
-          for (var _k2 = n; _k2 > idx; _k2--) {
-            if ('tr_open' == tokens[_k2].type) {
-              _num2 = tokens[_k2].meta && tokens[_k2].meta.colsnum || _num2;
-              break;
-            } else if ('td_open' === tokens[_k2].type) {
-              one.unshift(_k2);
-            }
-          }
-          for (var _k3 = n + 2; _k3 < i; _k3++) {
-            if ('tr_close' == tokens[_k3].type) {
-              end = _k3;
-              break;
-            } else if ('td_open' == tokens[_k3].type) {
-              one.push(_k3);
-            }
-          }
-          var off = one.indexOf(n);
-          var real = _num2 - off;
-          real = real > cols ? cols : real;
-          cols > real && token.attrSet('colspan', real + '');
-          for (var _k4 = one.slice(_num2 + 1 - calc - real)[0]; _k4 < end; _k4++) {
-            tokens[_k4].hidden || hidden(tokens[_k4]);
+          var end = row + rows;
+          releases.set(end, (releases.get(end) || 0) + cols);
+          occupied += cols;
+          if (spans && spans.rowspan) {
+            ownedUntil = Math.max(ownedUntil, end);
           }
         }
       }
@@ -704,6 +775,7 @@ module.exports = function (options) {
     transform: function transform(tokens, i) {
       var token = tokens[i];
       token.type = 'hr';
+      token.hidden = false;
       token.tag = 'hr';
       token.nesting = 0;
       var content = tokens[i + 1].content;
@@ -776,23 +848,13 @@ function headingSuffix(children, source) {
   return null;
 }
 
-/**
- * Hidden table's cells and them inline children,
- * specially cast inline's content as empty
- * to prevent that escapes the table's box model
- * @see https://github.com/markdown-it/markdown-it/issues/639
- * @param {import('.').Token} token
- */
-function hidden(token) {
-  token.hidden = true;
-  token.children && token.children.forEach(function (t) {
-    return t.content = '', hidden(t), undefined;
-  });
-}
-
 },{"./utils.js":3}],3:[function(require,module,exports){
 "use strict";
 
+function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function (o) { return typeof o; } : function (o) { return o && "function" == typeof Symbol && o.constructor === Symbol && o !== Symbol.prototype ? "symbol" : typeof o; }, _typeof(o); }
+function _defineProperty(e, r, t) { return (r = _toPropertyKey(r)) in e ? Object.defineProperty(e, r, { value: t, enumerable: !0, configurable: !0, writable: !0 }) : e[r] = t, e; }
+function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol" == _typeof(i) ? i : i + ""; }
+function _toPrimitive(t, r) { if ("object" != _typeof(t) || !t) return t; var e = t[Symbol.toPrimitive]; if (void 0 !== e) { var i = e.call(t, r || "default"); if ("object" != _typeof(i)) return i; throw new TypeError("@@toPrimitive must return a primitive value."); } return ("string" === r ? String : Number)(t); }
 /**
  * @typedef {import('.').Token} Token
  * @typedef {import('.').Options} Options
@@ -933,38 +995,40 @@ exports.applyInlineAttrs = function (token, target, options) {
  * @param {Options} options
  */
 function filterAttrs(attrs, options) {
-  var needsFilterAttributes = options.allowedAttributes && options.allowedAttributes.length;
-  var needsFilterAttributeValues = options.allowedAttributeValues && options.allowedAttributeValues.length;
-  if (needsFilterAttributes || needsFilterAttributeValues) {
-    var allowedAttributes = options.allowedAttributes;
-    var allowedAttributeValues = options.allowedAttributeValues;
-    return attrs.filter(function (attrPair) {
-      var attr = attrPair[0];
-      var attrValue = attrPair[1];
-      var attrPassed = !needsFilterAttributes;
-      var attrValuePassed = !needsFilterAttributeValues;
-      /**
-       * @param {AllowedAttribute} allowedAttributeValue
-       */
-      function isAllowedAttributeValue(allowedAttributeValue) {
-        return attrValue === allowedAttributeValue || allowedAttributeValue instanceof RegExp && allowedAttributeValue.test(attrValue);
-      }
-      /**
-       * @param {AllowedAttribute} allowedAttribute
-       */
-      function isAllowedAttribute(allowedAttribute) {
-        return attr === allowedAttribute || allowedAttribute instanceof RegExp && allowedAttribute.test(attr);
-      }
-      if (needsFilterAttributes) {
-        attrPassed = allowedAttributes.some(isAllowedAttribute);
-      }
-      if (needsFilterAttributeValues) {
-        attrValuePassed = allowedAttributeValues.some(isAllowedAttributeValue);
-      }
-      return attrPassed && attrValuePassed;
-    });
+  var names = options.allowedAttributes;
+  var values = options.allowedAttributeValues;
+  if ((!names || !names.length) && (!values || !values.length)) {
+    return attrs;
   }
-  return attrs;
+  return attrs.filter(function (pair) {
+    return allowed(pair[0], names) && allowed(pair[1], values);
+  });
+}
+
+/**
+ * @param {string} value
+ * @param {AllowedAttribute[]} rules
+ */
+function allowed(value, rules) {
+  if (!rules || !rules.length) {
+    return true;
+  }
+  return rules.some(function (rule) {
+    if (!(rule instanceof RegExp)) {
+      return rule === value;
+    }
+    if (!rule.global && !rule.sticky) {
+      return rule.test(value);
+    }
+    // Each name or value is a separate input. Leave caller-owned state alone.
+    var index = rule.lastIndex;
+    try {
+      rule.lastIndex = 0;
+      return rule.test(value);
+    } finally {
+      rule.lastIndex = index;
+    }
+  });
 }
 
 /**
@@ -982,6 +1046,11 @@ exports.addAttrs = function (attrs, token) {
       token.attrJoin('css-module', attrs[j][1]);
     } else {
       token.attrSet(key, attrs[j][1]);
+    }
+    // Other plugins may already have laid out their own table spans.
+    if (token.type === 'td_open' && (key === 'rowspan' || key === 'colspan')) {
+      token.meta = Object.assign({}, token.meta);
+      token.meta.attrsSpans = Object.assign({}, token.meta.attrsSpans, _defineProperty({}, key, true));
     }
   }
   return token;
@@ -1162,15 +1231,20 @@ function findRightDelimiter(str, start, options) {
  * @returns {number}
  */
 function findLeftDelimiter(str, options) {
+  var left = options.leftDelimiter;
+  var right = options.rightDelimiter;
   var start = -1;
-  var valueInsideQuotes = false;
+  var quoted = false;
   for (var i = 0; i < str.length; i++) {
-    if (isUnescapedDoubleQuote(str, i)) {
-      valueInsideQuotes = !valueInsideQuotes;
-      continue;
-    }
-    if (!valueInsideQuotes && str.slice(i, i + options.leftDelimiter.length) === options.leftDelimiter) {
+    // Quotes in prose, including inch marks, have no effect on later groups.
+    if (start !== -1 && isUnescapedDoubleQuote(str, i)) {
+      if (quoted || str[i - 1] === '=' || str[i - 1] === '.' || str[i - 1] === '#') {
+        quoted = !quoted;
+      }
+    } else if (!quoted && str.startsWith(left, i)) {
       start = i;
+    } else if (!quoted && start !== -1 && str.startsWith(right, i) && i + right.length < str.length) {
+      start = -1;
     }
   }
   return start;

@@ -51,6 +51,24 @@ describe('markdown-it-attrs', () => {
     assert.equal(md.render(src), expected);
   });
 
+  it('should preserve spans already laid out by another table plugin', () => {
+    const sources = [
+      '| A | B | C |\n| -- | -- | -- |\n'
+        + '| Row 1 | Shared B | Shared C |\n'
+        + '| Row 2 | ^^ | ^^ |\n| Row 3 | ^^ | ^^ |\n'
+        + '| Row 4 | ^^ | ^^ |\n| Row 5 | ^^ | ^^ |\n',
+      '| A | B | C |\n| -- | -- | -- |\n| Merged || Tail |\n'
+    ];
+    const attrsBeforeTable = Md().use(attrs).use(multimdTable, { rowspan: true });
+    const attrsAfterTable = Md().use(multimdTable, { rowspan: true }).use(attrs);
+    const withoutAttrs = Md().use(multimdTable, { rowspan: true });
+    for (const source of sources) {
+      const expectedTable = withoutAttrs.render(source);
+      assert.equal(attrsBeforeTable.render(source), expectedTable);
+      assert.equal(attrsAfterTable.render(source), expectedTable);
+    }
+  });
+
   it('should parse attribute values containing closing curly braces in quotes', () => {
     md = Md().use(attrs);
     src = 'this is the markdown I\'m trying to parse {.replace-me data-tex="e^{i}=-1"}';
@@ -94,6 +112,51 @@ describe('markdown-it-attrs fence renderer', () => {
     const res = md.render(src);
     assert.equal(md.renderer.rules.fence, customFence);
     assert.equal(res, '<pre class="custom"><code>foo();\n</code></pre>\n');
+  });
+
+  it('combines pre attributes without changing the highlighted code', () => {
+    const highlight = () => '<pre data-note="a > b" CLASS=\'theme\' id=old style="color:red">' +
+      '<code class="inner">x</code></pre>';
+    const md = Md({ highlight }).use(attrs);
+    const src = '~~~js {.demo #source style="padding:1em" title="a & b"}\nx\n~~~';
+    const tokens = md.parse(src, {});
+    const saved = tokens[0].attrs;
+    const snapshot = JSON.stringify(saved);
+    for (let pass = 0; pass < 2; pass++) {
+      const html = md.renderer.render(tokens, md.options, {});
+      assert.equal(html, '<pre data-note="a > b" class="theme demo" style="color:red; padding:1em"' +
+        ' id="source" title="a &amp; b"><code class="inner">x</code></pre>\n');
+      assert.strictEqual(tokens[0].attrs, saved);
+      assert.equal(JSON.stringify(saved), snapshot);
+    }
+  });
+
+  it('preserves quoted values and blank attributes in a custom pre tag', () => {
+    const highlight = () => '<pre\nclass=theme data-x=\'id="unused"\' hidden><code>ok</code></pre>';
+    const md = Md({ highlight }).use(attrs);
+    assert.equal(md.render('~~~js {.theme .extra #x}\nx\n~~~'),
+      '<pre class="theme extra" data-x=\'id="unused"\' hidden id="x"><code>ok</code></pre>\n');
+    const filtered = Md({ highlight }).use(attrs, { allowedAttributes: ['id'] });
+    assert.equal(filtered.render('~~~js {.demo #x}\nx\n~~~'),
+      '<pre\nclass=theme data-x=\'id="unused"\' hidden id="x"><code>ok</code></pre>\n');
+  });
+
+  it('leaves unrelated or incomplete wrapper tags alone', () => {
+    for (const html of ['<pre-view>test</pre-view>', '<pre class="broken>']) {
+      const md = Md({ highlight: () => html }).use(attrs);
+      assert.equal(md.render('~~~js {.demo}\nx\n~~~'), html + '\n');
+    }
+  });
+
+  it('restores the same attributes if the highlighter throws', () => {
+    const error = new Error('highlight failed');
+    const md = Md({ highlight: () => { throw error; } }).use(attrs);
+    const tokens = md.parse('~~~js {.demo #src}\nx\n~~~', {});
+    const saved = tokens[0].attrs;
+    assert.throws(() => md.renderer.render(tokens, md.options, {}), e => e === error);
+    assert.strictEqual(tokens[0].attrs, saved);
+    assert.equal(md.renderer.render(tokens, Object.assign({}, md.options, { highlight: null }), {}),
+      '<pre class="demo" id="src"><code class="language-js">x\n</code></pre>\n');
   });
 
   it('should allow opting out of pre attrs renderer', () => {
@@ -607,6 +670,93 @@ function describeTestsWithOptions(options, postText) {
       }
     });
 
+    it('accounts for every colspan in a row and releases spans in the right row', () => {
+      src = '| A | B | C | D |\n| -- | -- | -- | -- |\n' +
+        '| left {colspan=2} | right {colspan=2} | hidden | hidden |\n' +
+        '| left {colspan=2 rowspan=2} | right {colspan=2 rowspan=3} | hidden | hidden |\n' +
+        '| hidden | hidden | hidden | hidden |\n' +
+        '| a | b | hidden | hidden |\n' +
+        '| end | e | f | g |';
+      const body = md.render(replaceDelimiters(src, options)).match(/<tbody>[\s\S]*?<\/tbody>/)[0];
+      assert.equal(body, '<tbody>\n<tr>\n<td colspan="2">left</td>\n<td colspan="2">right</td>\n</tr>\n' +
+        '<tr>\n<td colspan="2" rowspan="2">left</td>\n<td colspan="2" rowspan="3">right</td>\n</tr>\n' +
+        '<tr></tr>\n<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n' +
+        '<tr>\n<td>end</td>\n<td>e</td>\n<td>f</td>\n<td>g</td>\n</tr>\n</tbody>');
+    });
+
+    it('handles headerless and later table bodies without carrying over earlier spans', () => {
+      const parser = Md().use(multimdTable, { headerless: true }).use(attrs, options);
+      for (const header of ['| -- | -- |\n', '| A | B |\n| -- | -- |\n| old {rowspan=5} | other |\n\n']) {
+        src = header + '| x {rowspan=2} | y |\n| z | hidden |';
+        const html = parser.render(replaceDelimiters(src, options));
+        assert.ok(html.includes('<td rowspan="2">x</td>\n<td>y</td>'), html);
+        assert.ok(html.includes('<tr>\n<td>z</td>\n</tr>'), html);
+      }
+    });
+
+    it('preserves cells when filters reject a span', () => {
+      const filtered = Md().use(attrs, Object.assign({}, options, { allowedAttributes: ['class'] }));
+      src = '| A | B |\n| -- | -- |\n| a {rowspan=2 colspan=2 .label} | b |\n| c | d |';
+      const html = filtered.render(replaceDelimiters(src, options));
+      assert.ok(html.includes('<td class="label">a</td>\n<td>b</td>'));
+      assert.ok(html.includes('<td>c</td>\n<td>d</td>'));
+    });
+
+    it('preserves following tables and hides all content in covered cells', () => {
+      src = '| A | B |\n| - | - |\n| x {rowspan=3} | y |\n| z | ![alt](a.png) `hidden` |\n\n' +
+        'Between\n\n| C | D |\n| - | - |\n| keep | visible |';
+      const html = md.render(replaceDelimiters(src, options));
+      assert.ok(html.includes('<tr>\n<td>z</td>\n</tr>'), html);
+      assert.ok(html.includes('<td>keep</td>\n<td>visible</td>'), html);
+      assert.ok(!html.includes('<img') && !html.includes('hidden'), html);
+    });
+
+    it('releases each rowspan separately even if a shorter span appears first', () => {
+      src = '| A | B | C |\n| - | - | - |\n| a {rowspan=2} | b {rowspan=3} | c |\n' +
+        '| d | hidden | hidden |\n| g | h | hidden |';
+      const html = md.render(replaceDelimiters(src, options));
+      assert.ok(html.includes('<td>g</td>\n<td>h</td>'), html);
+      assert.ok(!html.includes('hidden'), html);
+    });
+
+    it('keeps horizontal rules visible in tight and loose lists', () => {
+      for (const marker of ['---', '***', '___']) {
+        for (const prefix of ['- item\n- ', '- item\n\n- ', '1. item\n2. ', '- parent\n  - ']) {
+          src = replaceDelimiters(prefix + marker + ' {.divider}', options);
+          assert.equal(md.render(src), Md().render(prefix + '___').replace('<hr>', '<hr class="divider">'));
+        }
+      }
+    });
+
+    it('starts quoted values inside attributes independently of quotes in the body', () => {
+      for (const prefix of ['27" monitor', '{term} 27" monitor', 'a "quoted" 27" monitor']) {
+        src = replaceDelimiters(prefix + ' {title="a{b}c" .wide}', options);
+        expected = '<p title="a{b}c" class="wide">' + prefix.replace(/"/g, '&quot;') + '</p>\n';
+        assert.equal(md.render(src), replaceDelimiters(expected, options));
+      }
+      src = replaceDelimiters('27" monitor {title="unfinished {.note}', options);
+      assert.equal(md.render(src), Md().render(src));
+    });
+
+    it('runs global and sticky filters from zero without changing their state', () => {
+      for (const flags of ['g', 'y', 'gy']) {
+        const keys = new RegExp('id', flags);
+        const values = new RegExp('ok', flags);
+        keys.lastIndex = values.lastIndex = 1;
+        const parser = Md().use(attrs, Object.assign({}, options, {
+          allowedAttributes: [keys], allowedAttributeValues: [values]
+        }));
+        src = replaceDelimiters('A {#ok .ok}\n\nB {#ok}\n\nC {#bad}\n\nD {#xok}', options);
+        expected = '<p id="ok">A</p>\n<p id="ok">B</p>\n<p>C</p>\n' +
+          (flags === 'g' ? '<p id="xok">D</p>\n' : '<p>D</p>\n');
+        for (let repeat = 0; repeat < 3; repeat++) {
+          assert.equal(parser.render(src), expected);
+          assert.equal(keys.lastIndex, 1);
+          assert.equal(values.lastIndex, 1);
+        }
+      }
+    });
+
     it('should use the opening delimiter outside a quoted value on a horizontal rule', () => {
       src = '--- {title="a{b}c"}';
       expected = '<hr title="a{b}c">\n';
@@ -792,6 +942,78 @@ function describeTestsWithOptions(options, postText) {
       expected += '</tbody>\n';
       expected += '</table>\n';
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it(replaceDelimiters('should apply multiple rowspans independently to each row', options), () => {
+      src = '| A | B | C |\n| -- | -- | -- |\n'
+        + '| Row 1 | Shared B {rowspan=5} | Shared C {rowspan=5} |\n'
+        + '| Row 2 | hidden | hidden |\n| Row 3 | hidden | hidden |\n'
+        + '| Row 4 | hidden | hidden |\n| Row 5 | hidden | hidden |\n';
+      expected = '<tbody>\n<tr>\n<td>Row 1</td>\n'
+        + '<td rowspan="5">Shared B</td>\n<td rowspan="5">Shared C</td>\n</tr>\n';
+      for (let row = 2; row <= 5; row++) {
+        expected += `<tr>\n<td>Row ${row}</td>\n</tr>\n`;
+      }
+      expected += '</tbody>';
+      assert.equal(md.render(replaceDelimiters(src, options)).match(/<tbody>[\s\S]*?<\/tbody>/)[0], expected);
+    });
+
+    it(replaceDelimiters('should hide cells when rowspans fill every column', options), () => {
+      src = '| A | B |\n| -- | -- |\n'
+        + '| Shared A {rowspan=3} | Shared B {rowspan=3} |\n'
+        + '| hidden | hidden |\n| hidden | hidden |\n';
+      expected = '<tbody>\n<tr>\n<td rowspan="3">Shared A</td>\n'
+        + '<td rowspan="3">Shared B</td>\n</tr>\n<tr></tr>\n<tr></tr>\n</tbody>';
+      assert.equal(md.render(replaceDelimiters(src, options)).match(/<tbody>[\s\S]*?<\/tbody>/)[0], expected);
+    });
+
+    it(replaceDelimiters('should stop rowspan calculations at the end of the table', options), () => {
+      md = Md().use(attrs, Object.assign({}, options, {
+        errorHandler: error => { throw error; }
+      }));
+      src = '| A | B |\n| -- | -- |\n'
+        + '| First | Shared {rowspan=9} |\n| Second | hidden |\n';
+      expected = '<tbody>\n<tr>\n<td>First</td>\n<td rowspan="9">Shared</td>\n'
+        + '</tr>\n<tr>\n<td>Second</td>\n</tr>\n</tbody>';
+      assert.equal(md.render(replaceDelimiters(src, options)).match(/<tbody>[\s\S]*?<\/tbody>/)[0], expected);
+    });
+
+    it(replaceDelimiters('should add a class without recalculating foreign rowspans', options), () => {
+      const plain = '| A | B | C |\n| -- | -- | -- |\n'
+        + '| Row 1 | Shared B | Shared C |\n'
+        + '| Row 2 | ^^ | ^^ |\n| Row 3 | ^^ | ^^ |\n'
+        + '| Row 4 | ^^ | ^^ |\n| Row 5 | ^^ | ^^ |\n';
+      expected = Md().use(multimdTable, { rowspan: true }).render(plain)
+        .replace('<td>Row 1</td>', '<td class="label">Row 1</td>');
+      md = Md().use(multimdTable, { rowspan: true }).use(attrs, options);
+      src = plain.replace('Row 1 |', 'Row 1 {.label} |');
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it(replaceDelimiters('should account for foreign rowspans beside attrs rowspans', options), () => {
+      for (const wide of [false, true]) {
+        src = wide ? '| A | B | C | D |\n| -- | -- | -- | -- |\n'
+          : '| A | B | C |\n| -- | -- | -- |\n';
+        src += wide ? '| AA || BB {rowspan=2} | CC |\n| ^^ || remaining | ignored |\n'
+          : '| AA | BB {rowspan=2} | CC |\n| ^^ | remaining | ignored |\n';
+        expected = '<tbody>\n<tr>\n<td' + (wide ? ' colspan="2"' : '') + ' rowspan="2">AA</td>\n'
+          + '<td rowspan="2">BB</td>\n<td>CC</td>\n</tr>\n'
+          + '<tr>\n<td>remaining</td>\n</tr>\n</tbody>';
+        for (const attrsFirst of [false, true]) {
+          md = attrsFirst ? Md().use(attrs, options).use(multimdTable, { rowspan: true })
+            : Md().use(multimdTable, { rowspan: true }).use(attrs, options);
+          assert.equal(md.render(replaceDelimiters(src, options)).match(/<tbody>[\s\S]*?<\/tbody>/)[0], expected);
+        }
+      }
+    });
+
+    it(replaceDelimiters('should retain short table rows beside attrs rowspans', options), () => {
+      md = Md().use(multimdTable, { rowspan: true }).use(attrs, options);
+      src = '| A | B | C |\n| -- | -- | -- |\n'
+        + '| AA | BB {rowspan=2} | CC |\n| remaining |\n';
+      expected = '<tbody>\n<tr>\n<td>AA</td>\n<td rowspan="2">BB</td>\n<td>CC</td>\n'
+        + '</tr>\n<tr>\n<td>remaining</td>\n</tr>\n</tbody>';
+      assert.equal(md.render(replaceDelimiters(src, options)).match(/<tbody>[\s\S]*?<\/tbody>/)[0], expected);
     });
 
     it(replaceDelimiters('should support nested lists', options), () => {
