@@ -32,7 +32,7 @@ var utils = require('./utils.js');
  * @property {string} name
  * @property {DetectingRule[]} tests
  * @property {boolean=} terminal Stop matching this token after processing its block suffix.
- * @property {(tokens: Token[], i: number, j?: number) => void} transform
+ * @property {(tokens: Token[], i: number, j?: number, list?: Token) => void} transform
  *
  * @typedef {Object} MatchedResult
  * @property {boolean} match true means matched
@@ -81,7 +81,16 @@ module.exports = function attributes(md, options_) {
    */
   function curlyAttrs(state) {
     var tokens = state.tokens;
+
+    // Keep the current list available without scanning back over earlier items.
+    var lists = [];
     var _loop = function _loop(i) {
+      var token = tokens[i];
+      if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') {
+        lists.push(token);
+      } else if (token.type === 'bullet_list_close' || token.type === 'ordered_list_close') {
+        lists.pop();
+      }
       var _loop2 = function _loop2(_p) {
         var pattern = patterns[_p];
         var j = null; // position of child with offset 0
@@ -94,7 +103,7 @@ module.exports = function attributes(md, options_) {
         });
         if (match) {
           try {
-            pattern.transform(tokens, i, j);
+            pattern.transform(tokens, i, j, lists[lists.length - 1]);
             if (pattern.name === 'inline attributes' || pattern.name === 'inline nesting 0') {
               // retry, may be several inline attributes
               _p--;
@@ -359,16 +368,39 @@ module.exports = function (options) {
   function singleText(children) {
     return utils.lastChildIndex(children) === 0 && children[0].type === 'text';
   }
+
+  // The final line matched attributeLine. Each earlier line must be a single group.
+  function onlyAttributeLines(children, j) {
+    var end = j - 1;
+    while (end >= 0) {
+      if (children[end].type !== 'softbreak') {
+        return false;
+      }
+      var i = utils.lastChildIndex(children, end);
+      if (i < 0 || children[i].type !== 'text' || !onlyAttrs(children[i].content)) {
+        return false;
+      }
+      end = utils.lastChildIndex(children, i);
+    }
+    return true;
+  }
   function applySuffix(token, target) {
     var start = utils.findLeftDelimiter(token.content, options);
     utils.addAttrs(utils.getAttrs(token.content, start, options), target);
     token.content = token.content.slice(0, token.content[start - 1] === ' ' ? start - 1 : start);
   }
   function applyAttributeLine(children, j, localTarget, lineTarget) {
-    var previous = children[j - 2];
-    // A body suffix can still target a different element, such as the item inside a list.
-    if (localTarget !== lineTarget && previous && previous.type === 'text' && hasSuffix(previous.content) && !onlyAttrs(previous.content)) {
-      applySuffix(previous, localTarget);
+    if (localTarget !== lineTarget) {
+      var i = utils.lastChildIndex(children, j - 1);
+      var token = children[i];
+      if (token && token.type === 'text' && hasSuffix(token.content)) {
+        // An entity or escape can put the suffix in its own token on the same line.
+        var previous = children[utils.lastChildIndex(children, i)];
+        var startsLine = !previous || previous.type === 'softbreak' || previous.type === 'hardbreak';
+        if (!startsLine || !onlyAttrs(token.content)) {
+          applySuffix(token, localTarget);
+        }
+      }
     }
     utils.addAttrs(utils.getAttrs(children[j].content, 0, options), lineTarget);
     children.splice(j - 1, 2);
@@ -651,16 +683,10 @@ module.exports = function (options) {
     }],
     /**
      * @param {!number} j
+     * @param {import('.').Token=} list
      */
-    transform: function transform(tokens, i, j) {
-      // Skip earlier siblings and their closed lists to reach this item's parent.
-      var itemLevel = tokens[i - 2].level;
-      var parent = i - 3;
-      while (parent >= 0 && tokens[parent].level >= itemLevel) {
-        parent--;
-      }
-      var list = tokens[parent];
-      if (!list || list.type !== 'ordered_list_open' && list.type !== 'bullet_list_open') {
+    transform: function transform(tokens, i, j, list) {
+      if (!list || list.level + 1 !== tokens[i - 2].level) {
         return;
       }
       applyAttributeLine(tokens[i].children, j, tokens[i - 2], list);
@@ -749,8 +775,11 @@ module.exports = function (options) {
       while (tokens[ii + 1] && tokens[ii + 1].nesting === -1) {
         ii++;
       }
-      var openingToken = utils.getMatchingOpeningToken(tokens, ii);
-      applyAttributeLine(tokens[i].children, j, tokens[i - 1], openingToken);
+      var paragraph = tokens[i - 1];
+      var children = tokens[i].children;
+      // Keep an attribute-only paragraph local even when its container closes next.
+      var target = ii > i + 1 && paragraph.type === 'paragraph_open' && onlyAttributeLines(children, j) ? paragraph : utils.getMatchingOpeningToken(tokens, ii);
+      applyAttributeLine(children, j, paragraph, target);
     }
   }, {
     /**
@@ -865,10 +894,12 @@ function _toPrimitive(t, r) { if ("object" != _typeof(t) || !t) return t; var e 
 /**
  * Inline rules may leave empty text tokens after the last visible child.
  * @param {Token[]} children
+ * @param {number} [end] Exclusive end of the range to search.
  * @returns {number}
  */
 exports.lastChildIndex = function (children) {
-  var j = children.length - 1;
+  var end = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : children.length;
+  var j = end - 1;
   while (j >= 0 && children[j].type === 'text' && children[j].content === '') {
     j--;
   }
