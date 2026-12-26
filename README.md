@@ -1,6 +1,6 @@
 # @peaceroad/markdown-it-attrs
 
-[p7d changes and compatibility](./docs/p7d.md) for this fork of [markdown-it-attrs 5.0.1](https://github.com/arve0/markdown-it-attrs).
+[p7d changes and compatibility](https://github.com/peaceroad/markdown-it-attrs/blob/package-p7d/docs/p7d.md) for this fork of [markdown-it-attrs 5.0.1](https://github.com/arve0/markdown-it-attrs).
 
 Add classes, identifiers and attributes to your markdown with `{.class #identifier attr=value attr2="spaced value"}` curly brackets, similar to [pandoc's header attributes](http://pandoc.org/README.html#extension-header_attributes).
 
