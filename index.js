@@ -30,7 +30,7 @@ const utils = require('./utils.js');
  * @property {string} name
  * @property {DetectingRule[]} tests
  * @property {boolean=} terminal Stop matching this token after processing its block suffix.
- * @property {(tokens: Token[], i: number, j?: number) => void} transform
+ * @property {(tokens: Token[], i: number, j?: number, list?: Token) => void} transform
  *
  * @typedef {Object} MatchedResult
  * @property {boolean} match true means matched
@@ -81,7 +81,16 @@ module.exports = function attributes(md, options_) {
   function curlyAttrs(state) {
     const tokens = state.tokens;
 
+    // Keep the current list available without scanning back over earlier items.
+    const lists = [];
     for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') {
+        lists.push(token);
+      } else if (token.type === 'bullet_list_close' || token.type === 'ordered_list_close') {
+        lists.pop();
+      }
+
       for (let p = 0; p < patterns.length; p++) {
         const pattern = patterns[p];
         let j = null; // position of child with offset 0
@@ -92,7 +101,7 @@ module.exports = function attributes(md, options_) {
         });
         if (match) {
           try {
-            pattern.transform(tokens, i, j);
+            pattern.transform(tokens, i, j, lists[lists.length - 1]);
             if (pattern.name === 'inline attributes' || pattern.name === 'inline nesting 0') {
               // retry, may be several inline attributes
               p--;

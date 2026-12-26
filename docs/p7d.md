@@ -65,9 +65,89 @@ In this example `a` spans two rows and `b` spans three. The last row keeps both 
 | `27" monitor {.wide}` | The paragraph receives `class="wide"`. A quote in the body does not affect the attribute suffix. |
 | Global or sticky regular expressions in `allowedAttributes` or `allowedAttributeValues` | Each comparison starts at zero and restores the caller's `lastIndex`. Repeated renders give the same result. |
 
+## Changes for 5.0.1-p7d.2
+
+### Item attributes before a list attribute
+
+Adding a list attribute on the next line preserves the item attribute, including after a character reference or a backslash escape. This restores upstream behavior for inputs that `5.0.1-p7d.1` could misread as two standalone groups.
+
+```md
+- Text&amp;{.item}
+{.list}
+```
+
+```html
+<ul class="list">
+<li class="item">Text&amp;</li>
+</ul>
+```
+
+In `Text\*{.item}`, the backslash escapes the asterisk. To display the braces too, write `Text\*\{.item}`. The same distinction applies to a paragraph followed by a blockquote attribute. Two separate attribute-only lines still follow the repeated-group rule.
+
+### Attribute paragraphs inside containers
+
+A single attribute line after a blank line can still style a table. If a separate paragraph consists of two or more attribute lines joined by soft breaks, the last group applies to the paragraph and the earlier lines remain visible.
+
+```md
+3. Parent
+
+   | Column |
+   | --- |
+   | Value |
+
+   {.one}
+   {#note}
+```
+
+In this example the list starts at 3, the table has no attributes, and the next paragraph is `<p id="note">{.one}</p>`. To put both attributes on the table, replace the two lines with a single line, `{.one #note}`.
+
+In `5.0.1-p7d.1`, the target of `{#note}` depended on what followed the paragraph.
+
+| What follows the two lines | `5.0.1-p7d.1` | `5.0.1-p7d.2` |
+| --- | --- | --- |
+| End of the document | Outer `ol` | `p` |
+| The next item, `4. Next` | Current `li` | `p` |
+| A blank line and another paragraph in the same item | `p` | `p` |
+
+The old rule chose the outermost block that closed immediately after the paragraph. With `{#note start=8}` on the last line of the document, this could even change the list's starting number from 3 to 8. Upstream `5.0.1` instead put `.one` on the table and discarded the second line.
+
+The same paragraph rule applies after other blocks and inside blockquotes. An item's first paragraph still follows the list rules, and a paragraph containing text still follows the usual block rules. For example, `- item\n{.list}` styles the list and `> text\n> {.quote}` styles the blockquote.
+
+### Parent list lookup
+
+An attribute on the line immediately below an item's text applies to the list containing that item. Both IDs below target the same `ol`, so the last ID wins.
+
+```md
+1. Parent 1
+{#parent1}
+   - Child 1
+1. Parent 2
+{#parent2}
+   - Child 2
+```
+
+The result starts with `<ol id="parent2">`. Neither child list receives an ID. Upstream `5.0.1` stopped at the previous child's `ul` and gave it `parent2`. The fix in `5.0.1-p7d.1` (`79df289`) skipped closed lists to find the correct parent, but scanned earlier siblings again for each attribute line.
+
+The plugin now keeps a stack of open lists during the existing token pass. Each lookup takes O(1) time and the stack grows only with the nesting depth. This preserves the output of `5.0.1-p7d.1` for the example above.
+
+With markdown-it 15.2.1, we repeated the example for 512 parent items, with and without the child bullets. The counts measure the total number of token positions scanned backwards from the item openers to find their parent lists.
+
+| One list attribute line per item | Upstream `5.0.1` | `5.0.1-p7d.1` | `5.0.1-p7d.2` |
+| --- | ---: | ---: | ---: |
+| Flat list | 654,592 | 654,592 | 0 |
+| One child list per item | 4,089 (wrong target after the first item) | 1,570,304 | 0 |
+
+The quadratic cost arose when many items supplied attributes for the same list. A single attribute line at the end of a flat list required just one search. An attribute on the same line as the item text, such as `- item {.item}`, applies to the `li` and bypasses this lookup.
+
+## Note on spaces before block attributes
+
+We considered removing all consecutive ASCII spaces (U+0020) before a trailing block attribute. We kept the behavior of upstream 5.0.1, which removes at most one. Removing more would change existing HTML and could discard intentional spaces. It would also require extra checks when a parser or plugin has merged character references into ordinary text.
+
+Here `␠` represents one ASCII space. With `Text␠{.note}` the paragraph text is `Text`. With `Text␠␠{.note}` it is `Text␠`. Spaces inside the body, such as the one between `**bold**` and `text` in `**bold** text {.note}`, are independent of this rule.
+
 ## Package build
 
-`package-p7d` adds the following changes for `@peaceroad/markdown-it-attrs@5.0.1-p7d.1`.
+The following settings apply to `@peaceroad/markdown-it-attrs` on `package-p7d`.
 
 - CommonJS, ES modules and the browser build put fence attributes on `<pre>` by default. Use `fenceAttrsOnPre: false` for `<code>`.
 - The TypeScript declarations support both module formats. [Upstream PR #187](https://github.com/arve0/markdown-it-attrs/pull/187) discusses the related TS2709 error.

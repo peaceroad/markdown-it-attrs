@@ -358,6 +358,59 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
 
+    it('should keep the item suffix when a list attribute line follows', () => {
+      for (const [text, body] of [
+        ['Text', 'Text'], ['Text ', 'Text'], ['Text&#32;', 'Text '],
+        ['Text&#x20;', 'Text '], ['Text&amp;', 'Text&amp;'], ['Text\\*', 'Text*']
+      ]) {
+        src = '- ' + text + '{.item}';
+        const item = '<li class="item">' + body + '</li>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), '<ul>\n' + item + '</ul>\n', src);
+        src += '\n{.list}';
+        assert.equal(md.render(replaceDelimiters(src, options)), '<ul class="list">\n' + item + '</ul>\n', src);
+      }
+    });
+
+    it('should respect an escaped opening delimiter and an inline target before a list attribute', () => {
+      for (const [body, html] of [
+        ['Text&amp;\\{.item}', 'Text&amp;{.item}'],
+        ['Text\\*\\{.item}', 'Text*{.item}'],
+        ['**Text**{.item}', '<strong class="item">Text</strong>']
+      ]) {
+        src = '- ' + body + '\n{.list}';
+        expected = '<ul class="list">\n<li>' + html + '</li>\n</ul>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options), src);
+      }
+    });
+
+    it('should distinguish a split paragraph suffix from a standalone group in a quote', () => {
+      src = '> Text&amp;{.p}\n> {.q}';
+      expected = '<blockquote class="q">\n<p class="p">Text&amp;</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+      src = 'Text&amp;{.p}\n{.last}';
+      expected = '<p class="last">Text&amp;{.p}</p>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should ignore empty text around a suffix without crossing line breaks', () => {
+      md.core.ruler.before('curly_attributes', 'pad_group', state => {
+        const children = state.tokens.find(t => t.type === 'inline').children;
+        const group = children.length - 3;
+        children.splice(group + 1, 0, new state.Token('text', '', 0));
+        children.splice(group, 0, new state.Token('text', '', 0));
+      });
+      for (const [input, item] of [
+        ['Text&#32;{.i}', '<li class="i">Text </li>'],
+        ['{.i}', '<li>{.i}</li>'],
+        ['Text\n{.i}', '<li>Text\n{.i}</li>'],
+        ['Text  \n{.i}', '<li>Text<br>\n{.i}</li>']
+      ]) {
+        src = '- ' + input + '\n{.list}';
+        expected = '<ul class="list">\n' + item + '\n</ul>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options), src);
+      }
+    });
+
     it('should not parse a second item suffix on a hidden paragraph', () => {
       src = '1. item {.x} {.y}';
       expected = '<ol>\n<li class="y">item {.x}</li>\n</ol>\n';
@@ -533,6 +586,13 @@ function describeTestsWithOptions(options, postText) {
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
     });
 
+    it('should keep repeated list attributes on the active parent across child lists', () => {
+      src = '1. first\n{#a .one}\n   - child\n   {.inner}\n2. second\n{#b .two}\n   - child\n3. last\n{#c .three}';
+      expected = '<ol id="c" class="one two three">\n<li>first\n<ul class="inner">\n<li>child</li>\n' +
+        '</ul>\n</li>\n<li>second\n<ul>\n<li>child</li>\n</ul>\n</li>\n<li>last</li>\n</ol>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
     it('should return to the correct list at each level of a mixed list', () => {
       src = '- first\n  1. sub\n     - leaf\n  2. more\n  {.middle}\n- last\n{.outer}';
       expected = '<ul class="outer">\n<li>first\n<ol class="middle">\n<li>sub\n' +
@@ -559,6 +619,23 @@ function describeTestsWithOptions(options, postText) {
       src = 'bla `click()`{.c}';
       expected = '<p>bla <code class="c">click()</code></p>\n';
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it('should remove at most one ASCII space before a block suffix', () => {
+      for (const [input, output] of [
+        ['Text{.p}', '<p class="p">Text</p>'],
+        ['Text {.p}', '<p class="p">Text</p>'],
+        ['Text  {.p}', '<p class="p">Text </p>'],
+        ['**bold** text   {.p}', '<p class="p"><strong>bold</strong> text  </p>'],
+        ['Text&#32;  {.p}', '<p class="p">Text  </p>'],
+        ['Text\t{.p}', '<p class="p">Text\t</p>'],
+        ['Text\u3000{.p}', '<p class="p">Text\u3000</p>'],
+        ['- item  {.i}\n{.l}', '<ul class="l">\n<li class="i">item </li>\n</ul>'],
+        ['Text  \n{.p}', '<p class="p">Text<br>\n</p>']
+      ]) {
+        src = replaceDelimiters(input, options);
+        assert.equal(md.render(src), output + '\n', src);
+      }
     });
 
     it(replaceDelimiters('should not trim unrelated white space', options), () => {
@@ -647,6 +724,39 @@ function describeTestsWithOptions(options, postText) {
         const paragraph = replaceDelimiters(text, options);
         assert.equal(md.render(table + paragraph), md.render(table) + md.render(paragraph));
       }
+    });
+
+    it('should keep an attribute-only paragraph inside its list item after a table', () => {
+      const table = '| h |\n|---|\n| c |';
+      const prefix = '3. parent\n\n   ' + table.replace(/\n/g, '\n   ') + '\n\n   ';
+      const start = '<ol start="3">\n<li>\n<p>parent</p>\n' + Md().render(table);
+      for (const [tail, html] of [
+        ['', ''], ['\n4. next', '</li>\n<li>\n<p>next</p>\n'], ['\n\n   more', '<p>more</p>\n']
+      ]) {
+        src = prefix + '{.one}\n   {#last start=8}' + tail;
+        expected = start + '<p id="last" start="8">{.one}</p>\n' + html + '</li>\n</ol>\n';
+        assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      }
+      src = prefix + '{.one #last}';
+      expected = start.replace('<table>', '<table class="one" id="last">') + '</li>\n</ol>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it('should keep repeated attribute lines on their paragraph inside nested blocks', () => {
+      src = '> - item\n>\n>   {.one}\n>   {title="a}b"}\n>   {.last #local}';
+      expected = '<blockquote>\n<ul>\n<li>\n<p>item</p>\n<p class="last" id="local">{.one}\n' +
+        '{title=&quot;a}b&quot;}</p>\n</li>\n</ul>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+      md = Md().use(attrs, Object.assign({}, options, { allowedAttributes: ['id'] }));
+      src = '> {.one #first}\n> {.last}';
+      expected = '<blockquote>\n<p>{.one #first}</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
+    });
+
+    it('should still target the container when the paragraph has body text', () => {
+      src = '> {.one}\n> text\n> {.two}\n> {.quote}';
+      expected = '<blockquote class="quote">\n<p>{.one}\ntext\n{.two}</p>\n</blockquote>\n';
+      assert.equal(md.render(replaceDelimiters(src, options)), replaceDelimiters(expected, options));
     });
 
     it('should still apply a single attribute line to a table', () => {
@@ -1178,7 +1288,7 @@ function describeTestsWithOptions(options, postText) {
       md = Md().use(attrs, Object.assign({}, options, {
         errorHandler: error => { throw error; }
       }));
-      for (const separator of ['', ' ', '\n']) {
+      for (const separator of ['', ' ', '  ', '\n']) {
         src = replaceDelimiters('body' + separator + '{.note}', options);
         assert.equal(md.renderInline(src), src);
         assert.deepEqual(md.parseInline(src, {}), Md().parseInline(src, {}));

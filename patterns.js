@@ -25,6 +25,18 @@ module.exports = options => {
     return utils.lastChildIndex(children) === 0 && children[0].type === 'text';
   }
 
+  // The final line matched attributeLine. Each earlier line must be a single group.
+  function onlyAttributeLines(children, j) {
+    let end = j - 1;
+    while (end >= 0) {
+      if (children[end].type !== 'softbreak') { return false; }
+      const i = utils.lastChildIndex(children, end);
+      if (i < 0 || children[i].type !== 'text' || !onlyAttrs(children[i].content)) { return false; }
+      end = utils.lastChildIndex(children, i);
+    }
+    return true;
+  }
+
   function applySuffix(token, target) {
     const start = utils.findLeftDelimiter(token.content, options);
     utils.addAttrs(utils.getAttrs(token.content, start, options), target);
@@ -32,11 +44,17 @@ module.exports = options => {
   }
 
   function applyAttributeLine(children, j, localTarget, lineTarget) {
-    const previous = children[j - 2];
-    // A body suffix can still target a different element, such as the item inside a list.
-    if (localTarget !== lineTarget && previous && previous.type === 'text' &&
-        hasSuffix(previous.content) && !onlyAttrs(previous.content)) {
-      applySuffix(previous, localTarget);
+    if (localTarget !== lineTarget) {
+      const i = utils.lastChildIndex(children, j - 1);
+      const token = children[i];
+      if (token && token.type === 'text' && hasSuffix(token.content)) {
+        // An entity or escape can put the suffix in its own token on the same line.
+        const previous = children[utils.lastChildIndex(children, i)];
+        const startsLine = !previous || previous.type === 'softbreak' || previous.type === 'hardbreak';
+        if (!startsLine || !onlyAttrs(token.content)) {
+          applySuffix(token, localTarget);
+        }
+      }
     }
     utils.addAttrs(utils.getAttrs(children[j].content, 0, options), lineTarget);
     children.splice(j - 1, 2);
@@ -311,14 +329,10 @@ module.exports = options => {
       ],
       /**
        * @param {!number} j
+       * @param {import('.').Token=} list
        */
-      transform: (tokens, i, j) => {
-        // Skip earlier siblings and their closed lists to reach this item's parent.
-        const itemLevel = tokens[i - 2].level;
-        let parent = i - 3;
-        while (parent >= 0 && tokens[parent].level >= itemLevel) { parent--; }
-        const list = tokens[parent];
-        if (!list || (list.type !== 'ordered_list_open' && list.type !== 'bullet_list_open')) { return; }
+      transform: (tokens, i, j, list) => {
+        if (!list || list.level + 1 !== tokens[i - 2].level) { return; }
         applyAttributeLine(tokens[i].children, j, tokens[i - 2], list);
       }
     }, {
@@ -405,8 +419,12 @@ module.exports = options => {
         // find last closing tag
         let ii = i + 1;
         while (tokens[ii + 1] && tokens[ii + 1].nesting === -1) { ii++; }
-        const openingToken = utils.getMatchingOpeningToken(tokens, ii);
-        applyAttributeLine(tokens[i].children, j, tokens[i - 1], openingToken);
+        const paragraph = tokens[i - 1];
+        const children = tokens[i].children;
+        // Keep an attribute-only paragraph local even when its container closes next.
+        const target = ii > i + 1 && paragraph.type === 'paragraph_open' && onlyAttributeLines(children, j)
+          ? paragraph : utils.getMatchingOpeningToken(tokens, ii);
+        applyAttributeLine(children, j, paragraph, target);
       }
     }, {
       /**
