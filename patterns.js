@@ -11,6 +11,7 @@ const utils = require('./utils.js');
  * @returns {import('.').CurlyAttrsPattern[]}
  */
 module.exports = options => {
+  const minInfoLength = options.leftDelimiter.length + 1 + options.rightDelimiter.length;
   const onlyAttrs = utils.hasDelimiters('only', options);
   const hasSuffix = utils.hasDelimiters('end', options);
   const hr = new RegExp('^ {0,3}(?:-{3,}|\\*{3,}|_{3,}) ?(?='
@@ -73,15 +74,11 @@ module.exports = options => {
         {
           shift: 0,
           block: true,
-          info: utils.hasDelimiters('end', options)
+          info: str => typeof str === 'string' && str.length >= minInfoLength
         }
       ],
       transform: (tokens, i) => {
-        const token = tokens[i];
-        const start = utils.findLeftDelimiter(token.info, options);
-        const attrs = utils.getAttrs(token.info, start, options);
-        utils.addAttrs(attrs, token);
-        token.info = utils.removeDelimiter(token.info, options);
+        utils.applyInfoAttrs(tokens[i], options);
       }
     }, {
       /**

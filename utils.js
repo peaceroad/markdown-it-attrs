@@ -310,8 +310,7 @@ exports.hasDelimiters = function (where, options) {
     // A whole attribute line must end at the first unquoted closing delimiter.
     const first = start + options.leftDelimiter.length;
     const end = findRightDelimiter(str, first, options);
-    if (end <= first) { return false; }
-    if (end === first + 1 && (str[first] === '.' || str[first] === '#')) { return false; }
+    if (!validGroup(str, first, end)) { return false; }
 
     const after = end + options.rightDelimiter.length;
     if (where !== 'start') { return after === str.length; }
@@ -320,24 +319,40 @@ exports.hasDelimiters = function (where, options) {
   };
 };
 
+function validGroup(str, first, end) {
+  return end > first && (end > first + 1 || (str[first] !== '.' && str[first] !== '#'));
+}
+
 /**
- * Removes last curly from string.
- * @param {string} str
+ * @param {Token} token
  * @param {Options} options
  */
-exports.removeDelimiter = function (str, options) {
-  const start = findLeftDelimiter(str, options);
-  if (start === -1) {
-    return str;
+exports.applyInfoAttrs = function (token, options) {
+  let info = token.info;
+  const right = options.rightDelimiter;
+  if (!info.endsWith(right)) {
+    // Only a fence may have padding after the delimiter. Other plugins
+    // (e.g. markdown-it-container) also store block parameters in info.
+    if (token.type !== 'fence' || !/[ \t]$/.test(info)) { return; }
+    const last = info.lastIndexOf(right);
+    if (last === -1) { return; }
+    const after = last + right.length;
+    if (/[^ \t]/.test(info.slice(after))) { return; }
+    info = info.slice(0, after);
   }
 
-  const end = findRightDelimiter(str, start + options.leftDelimiter.length, options);
-  if (end !== str.length - options.rightDelimiter.length) {
-    return str;
-  }
+  const start = findLeftDelimiter(info, options);
+  if (start === -1) { return; }
+  const first = start + options.leftDelimiter.length;
+  const end = info.length - right.length;
+  if (!validGroup(info, first, end)) { return; }
+  const attrs = [];
+  if (readAttrs(info, first, options, attrs) !== end) { return; }
 
-  const prefix = str.slice(0, start);
-  return /[ \n]$/.test(prefix) ? prefix.slice(0, -1) : prefix;
+  // Consume exactly one group, even when the filters reject all its attributes.
+  exports.addAttrs(filterAttrs(attrs, options), token);
+  const before = info[start - 1];
+  token.info = info.slice(0, before === ' ' || before === '\n' ? start - 1 : start);
 };
 
 /**

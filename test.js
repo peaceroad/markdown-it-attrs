@@ -139,7 +139,7 @@ describe('markdown-it-attrs fence renderer', () => {
   });
 
   it('joins mixed-case classes before the renderer adds the language or wrapper', () => {
-    const src = '~~~js {#a ID=b #c .x CLASS=y .z}\nx\n~~~';
+    const src = '~~~js {#a ID=b #c .x CLASS=y .z}  \nx\n~~~';
     const onCode = Md().use(attrs, { fenceAttrsOnPre: false });
     assert.equal(onCode.render(src), '<pre><code id="c" class="x y z language-js">x\n</code></pre>\n');
     const highlight = () => '<pre CLASS="theme" id="old"><code>x</code></pre>';
@@ -152,6 +152,39 @@ describe('markdown-it-attrs fence renderer', () => {
     const md = Md({ highlight }).use(attrs);
     assert.equal(md.render('~~~js {ä=lower data-x=New}\nx\n~~~'),
       '<pre Ä="upper" ä="lower" data-x="New"><code>x</code></pre>\n');
+  });
+
+  it('preserves the raw info when there is no final group or filtering throws', () => {
+    const md = Md().use(attrs);
+    for (const info of ['js  ', 'js {.bad  ', 'js {title="x}  ', 'js {.x} other\t', 'js {.x}\u3000', 'js {#}  ']) {
+      const token = md.parse('~~~' + info + '\nx\n~~~', {})[0];
+      assert.equal(token.info, info);
+      assert.equal(token.attrs, null);
+    }
+    const errors = [];
+    class ThrowingFilter extends RegExp {
+      test() { throw new Error('filter'); }
+    }
+    const failing = Md().use(attrs, {
+      allowedAttributes: [new ThrowingFilter('.')],
+      errorHandler: e => errors.push(e.message)
+    });
+    assert.equal(failing.parse('~~~js {.x}  \nx\n~~~', {})[0].info, 'js {.x}  ');
+    assert.deepEqual(errors, ['filter']);
+  });
+
+  it('consumes only the last group even when every attribute is filtered out', () => {
+    const md = Md().use(attrs, { allowedAttributes: ['start'] });
+    const token = md.parse('~~~js {start=7} {#drop} \t\nx\n~~~', {})[0];
+    assert.equal(token.info, 'js {start=7}');
+    assert.equal(token.attrs, null);
+  });
+
+  it('keeps the original suffix rule for other block info strings', () => {
+    const md = Md().use(container, 'column').use(attrs);
+    const token = md.parse(':::column {.box}  \nbody\n:::', {})[0];
+    assert.equal(token.info, 'column {.box}  ');
+    assert.equal(token.attrs, null);
   });
 
   it('should keep language class on <code> with no attrs', () => {
@@ -769,6 +802,18 @@ function describeTestsWithOptions(options, postText) {
       src = '```python {.c a=1 #ii}\nfor i in range(10):\n```';
       expected = '<pre class="c" a="1" id="ii"><code class="language-python">for i in range(10):\n</code></pre>\n';
       assert.equal(md.render(replaceDelimiters(src, options)), expected);
+    });
+
+    it('accepts spaces and tabs after a fence group without trimming other content', () => {
+      const info = replaceDelimiters('js  {.a CLASS=B title="x} y "}', options);
+      const title = replaceDelimiters('x} y ', options);
+      for (const tail of ['', ' ', '  ', '\t', ' \t ']) {
+        src = '~~~' + info + tail + '\r\nx  \r\n~~~';
+        const token = md.parse(src, {})[0];
+        assert.equal(token.info, 'js ');
+        assert.equal(token.content, 'x  \n');
+        assert.equal(md.render(src), '<pre class="a B" title="' + title + '"><code class="language-js">x  \n</code></pre>\n');
+      }
     });
 
     it(replaceDelimiters('should support blockquotes', options), () => {
