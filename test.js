@@ -77,12 +77,81 @@ describe('markdown-it-attrs', () => {
   });
 });
 
+describe('attribute name collisions', () => {
+  it('applies case variants in source order', () => {
+    const md = Md().use(attrs);
+    assert.equal(md.render('text {#a ID=b #c .One CLASS=Two .one}'),
+      '<p id="c" class="One Two one">text</p>\n');
+    assert.equal(md.render('text {ID=a id=b DATA-X=old Data-x=New style="a:b" STYLE="c:d"}'),
+      '<p id="b" data-x="New" style="c:d">text</p>\n');
+    assert.equal(md.render('*text*{..a CSS-MODULE=b}{..c}'),
+      '<p><em css-module="a b c">text</em></p>\n');
+  });
+
+  it('matches only ASCII case and preserves unrelated names and values', () => {
+    const md = Md().use(attrs);
+    assert.equal(md.render('text {viewBox=old viewBox=AbC Ä=x ä=y #a Id=B}'),
+      '<p viewBox="AbC" Ä="x" ä="y" id="B">text</p>\n');
+  });
+
+  it('filters each original name and value before resolving collisions', () => {
+    const byName = Md().use(attrs, { allowedAttributes: ['id', 'class'] });
+    assert.equal(byName.render('text {#first ID=last .keep CLASS=drop}'),
+      '<p id="first" class="keep">text</p>\n');
+    const byValue = Md().use(attrs, { allowedAttributeValues: ['first', 'second'] });
+    assert.equal(byValue.render('text {#first ID=second #last}'), '<p id="second">text</p>\n');
+  });
+
+  it('updates native and earlier plugin attributes on the same token', () => {
+    const md = Md().use(attrs);
+    assert.equal(md.render('3. item\n\n{START=8}'), '<ol start="8">\n<li>item</li>\n</ol>\n');
+    md.core.ruler.before('curly_attributes', 'prior', state => {
+      state.tokens[0].attrs = [['ID', 'old'], ['CLASS', 'one'], ['id', 'prior'], ['Class', 'two'], ['data-Source', 'keep']];
+    });
+    assert.equal(md.render('text {.next #new}'), '<p id="new" class="one two next" data-Source="keep">text</p>\n');
+  });
+
+  it('matches a single list attribute against earlier names using ASCII case only', () => {
+    const md = Md().use(attrs);
+    const src = '- a\n{data-Äx=old}\n- b\n{data-äX=other}\n- c\n{data-ÄX=New}';
+    assert.deepEqual(md.parse(src, {})[0].attrs, [['data-Äx', 'New'], ['data-äX', 'other']]);
+  });
+
+  it('uses the final accepted span in table layout', () => {
+    const md = Md().use(attrs);
+    const src = '| A | B |\n| - | - |\n| x {colspan=1 COLSPAN=2} | hidden |';
+    const html = md.render(src);
+    assert.equal(html, md.render(src.replace('colspan=1 COLSPAN=2', 'colspan=2')));
+    assert.ok(!html.includes('hidden'));
+    const rows = '| A | B |\n| - | - |\n| x {ROWSPAN=2} | y |\n| z | last |';
+    assert.equal(md.render(rows), md.render(rows.replace('ROWSPAN', 'rowspan')));
+    const filtered = Md().use(attrs, { allowedAttributes: ['rowspan'] });
+    assert.ok(filtered.render(rows).includes('<td>last</td>'));
+  });
+});
+
 describe('markdown-it-attrs fence renderer', () => {
   it('should add attributes to <pre> on fenced code blocks', () => {
     const md = Md().use(attrs);
     const src = '```js {data-file="index.js"}\nfoo();\n```';
     const res = md.render(src);
     assert.equal(res, '<pre data-file="index.js"><code class="language-js">foo();\n</code></pre>\n');
+  });
+
+  it('joins mixed-case classes before the renderer adds the language or wrapper', () => {
+    const src = '~~~js {#a ID=b #c .x CLASS=y .z}\nx\n~~~';
+    const onCode = Md().use(attrs, { fenceAttrsOnPre: false });
+    assert.equal(onCode.render(src), '<pre><code id="c" class="x y z language-js">x\n</code></pre>\n');
+    const highlight = () => '<pre CLASS="theme" id="old"><code>x</code></pre>';
+    const onPre = Md({ highlight }).use(attrs);
+    assert.equal(onPre.render(src), '<pre class="theme x y z" id="c"><code>x</code></pre>\n');
+  });
+
+  it('matches ASCII letters only when merging a highlighter wrapper', () => {
+    const highlight = () => '<pre Ä="upper" DATA-X="old"><code>x</code></pre>';
+    const md = Md({ highlight }).use(attrs);
+    assert.equal(md.render('~~~js {ä=lower data-x=New}\nx\n~~~'),
+      '<pre Ä="upper" ä="lower" data-x="New"><code>x</code></pre>\n');
   });
 
   it('should keep language class on <code> with no attrs', () => {
