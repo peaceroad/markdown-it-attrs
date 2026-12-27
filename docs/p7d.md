@@ -65,6 +65,40 @@ In this example `a` spans two rows and `b` spans three. The last row keeps both 
 | `27" monitor {.wide}` | The paragraph receives `class="wide"`. A quote in the body does not affect the attribute suffix. |
 | Global or sticky regular expressions in `allowedAttributes` or `allowedAttributeValues` | Each comparison starts at zero and restores the caller's `lastIndex`. Repeated renders give the same result. |
 
+## Changes for 5.0.1-p7d.3
+
+### Repeated attribute names
+
+On a single element, the plugin now treats ASCII case variants of a name as the same HTML attribute. In `5.0.1-p7d.2`, `{#a ID=b}` could produce both `id="a"` and `ID="b"`. An HTML parser [ignores the second attribute](https://html.spec.whatwg.org/multipage/parsing.html#parse-error-duplicate-attribute).
+
+The last accepted value wins, including for `style`. The plugin joins `class` and `css-module` values in source order. Class names keep their case. For example, this paragraph has one ID and three classes.
+
+```md
+Text {#a ID=b #c .One CLASS=Two .one}
+```
+
+```html
+<p id="c" class="One Two one">Text</p>
+```
+
+- `allowedAttributes` and `allowedAttributeValues` run before merging, with the original spelling of each name and value. With `allowedAttributes: ['id']`, `{#a ID=b}` keeps `id="a"`.
+- Existing attributes on the target take part in the merge. For example, `3. Item\n\n{START=8}` produces `<ol start="8">`. IDs on different elements remain independent.
+- The plugin writes conflicting spellings in lowercase. It also uses lowercase for `id`, `class`, `css-module` and the `rowspan` and `colspan` attributes on body cells. A custom name such as `viewBox` keeps its spelling when there is no case conflict.
+
+### Spaces after fence attributes
+
+An opening code fence now accepts any number of ASCII spaces or tabs after its final attribute group. The following opening lines have the same effect. Here `␠` denotes an ASCII space and `⇥` denotes a tab.
+
+```text
+~~~js {.demo}
+~~~js {.demo}␠␠
+~~~js {.demo}␠⇥
+```
+
+With the default renderer and settings, the opening tags are `<pre class="demo"><code class="language-js">`.
+
+Only the last group is consumed. For `js {start=7} {#demo}␠␠`, the remaining info string is `js {start=7}`, even if a filter rejects the ID. An invalid suffix or a trailing fullwidth space (U+3000) leaves the info string unchanged. Code content, spaces inside quoted values and the [rule for spaces before block attributes](#note-on-spaces-before-block-attributes) are unchanged.
+
 ## Changes for 5.0.1-p7d.2
 
 ### Item attributes before a list attribute

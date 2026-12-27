@@ -156,7 +156,7 @@ function addPreAttrs(html, token, renderer) {
   }
   if (!/^<pre[\t\n\f\r ]/.test(html)) { return html; }
 
-  const extra = new Map(token.attrs.map(pair => [pair[0].toLowerCase(), pair]));
+  const extra = new Map(token.attrs.map(pair => [utils.htmlName(pair[0]), pair]));
   const attr = /[\t\n\f\r ]+([^\t\n\f\r "'<>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?/y;
   const end = /[\t\n\f\r ]*>/y;
   let pos = 4;
@@ -170,7 +170,7 @@ function addPreAttrs(html, token, renderer) {
     const match = attr.exec(html);
     if (!match) { return html; }
     pos = attr.lastIndex;
-    const name = match[1].toLowerCase();
+    const name = utils.htmlName(match[1]);
     const incoming = extra.get(name);
     if (!incoming) {
       opening += match[0];
