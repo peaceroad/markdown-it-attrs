@@ -168,7 +168,7 @@ function addPreAttrs(html, token, renderer) {
     return html;
   }
   var extra = new Map(token.attrs.map(function (pair) {
-    return [pair[0].toLowerCase(), pair];
+    return [utils.htmlName(pair[0]), pair];
   }));
   var attr = new RegExp("[\\t\\n\\f\\r ]+([^\\t\\n\\f\\r \"'<>/=]+)(?:[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:\"([^\"]*)\"|'([^']*)'|([^\\t\\n\\f\\r \"'=<>`]+)))?", "y");
   var end = new RegExp("[\\t\\n\\f\\r ]*>", "y");
@@ -187,7 +187,7 @@ function addPreAttrs(html, token, renderer) {
       return html;
     }
     pos = attr.lastIndex;
-    var name = match[1].toLowerCase();
+    var name = utils.htmlName(match[1]);
     var incoming = extra.get(name);
     if (!incoming) {
       opening += match[0];
@@ -354,6 +354,7 @@ var utils = require('./utils.js');
  * @returns {import('.').CurlyAttrsPattern[]}
  */
 module.exports = function (options) {
+  var minInfoLength = options.leftDelimiter.length + 1 + options.rightDelimiter.length;
   var onlyAttrs = utils.hasDelimiters('only', options);
   var hasSuffix = utils.hasDelimiters('end', options);
   var hr = new RegExp('^ {0,3}(?:-{3,}|\\*{3,}|_{3,}) ?(?=' + utils.escapeRegExp(options.leftDelimiter) + ')');
@@ -416,14 +417,12 @@ module.exports = function (options) {
     tests: [{
       shift: 0,
       block: true,
-      info: utils.hasDelimiters('end', options)
+      info: function info(str) {
+        return typeof str === 'string' && str.length >= minInfoLength;
+      }
     }],
     transform: function transform(tokens, i) {
-      var token = tokens[i];
-      var start = utils.findLeftDelimiter(token.info, options);
-      var attrs = utils.getAttrs(token.info, start, options);
-      utils.addAttrs(attrs, token);
-      token.info = utils.removeDelimiter(token.info, options);
+      utils.applyInfoAttrs(tokens[i], options);
     }
   }, {
     /**
@@ -1062,6 +1061,98 @@ function allowed(value, rules) {
   });
 }
 
+// HTML folds only ASCII letters. Keep other characters and all values intact.
+function htmlName(key) {
+  return /[\u0080-\uffff]/.test(key) ? key.replace(/[A-Z]/g, function (c) {
+    return c.toLowerCase();
+  }) : key.toLowerCase();
+}
+exports.htmlName = htmlName;
+function hasUpperName(pair) {
+  return /[A-Z]/.test(pair[0]);
+}
+function joinsValues(name) {
+  return name === 'class' || name === 'css-module';
+}
+function isCellSpan(token, key) {
+  return token.type === 'td_open' && (key === 'rowspan' || key === 'colspan');
+}
+
+// The incoming name is already folded. Compare from the end so names
+// sharing a prefix (e.g. data-*) usually differ before we reach it.
+function matchesName(raw, name) {
+  if (raw.length !== name.length) {
+    return false;
+  }
+  for (var i = raw.length - 1; i >= 0; i--) {
+    var code = raw.charCodeAt(i);
+    var folded = code >= 65 && code <= 90 ? code + 32 : code; // A-Z
+    if (folded !== name.charCodeAt(i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Only mixed-case input needs an index. Keep the spelling of custom names
+// unless two spellings collide. The renderer and table layout use exact keys.
+function resolveNames(attrs, token) {
+  var fields = attrs.length > 1 ? new Map() : null;
+  var names = attrs.map(function (pair) {
+    var raw = pair[0];
+    var name = htmlName(raw);
+    var field = fields && fields.get(name);
+    if (!field) {
+      var key = joinsValues(name) || name === 'id' || isCellSpan(token, name) ? name : raw;
+      field = {
+        key: key,
+        name: name,
+        index: -1
+      };
+      if (fields) {
+        fields.set(name, field);
+      }
+    } else if (field.key !== raw) {
+      field.key = name;
+    }
+    return field;
+  });
+
+  // Earlier plugins can supply their own spellings. Coalesce only the
+  // attributes we are about to write, keeping their original positions.
+  var prior = token.attrs;
+  if (!prior) {
+    return names;
+  }
+  var single = names[0];
+  var write = 0;
+  for (var i = 0; i < prior.length; i++) {
+    var pair = prior[i];
+    var field = fields ? fields.get(htmlName(pair[0])) : matchesName(pair[0], single.name) && single;
+    if (field) {
+      if (field.key !== pair[0]) {
+        field.key = field.name;
+      }
+      if (field.index !== -1) {
+        var first = prior[field.index][1];
+        prior[field.index] = [field.key, joinsValues(field.name) ? first + ' ' + pair[1] : first];
+        continue;
+      }
+      field.index = write;
+    }
+    if (field && field.key !== pair[0]) {
+      prior[write] = [field.key, pair[1]];
+    } else if (write !== i) {
+      prior[write] = pair;
+    }
+    write++;
+  }
+  if (write !== prior.length) {
+    prior.length = write;
+  }
+  return names;
+}
+
 /**
  * add attributes from [['key', 'val']] list
  * @param {AttributePair[]} attrs: [['key', 'val']]
@@ -1069,17 +1160,22 @@ function allowed(value, rules) {
  * @returns token
  */
 exports.addAttrs = function (attrs, token) {
-  for (var j = 0, l = attrs.length; j < l; ++j) {
-    var key = attrs[j][0];
-    if (key === 'class') {
-      token.attrJoin('class', attrs[j][1]);
-    } else if (key === 'css-module') {
-      token.attrJoin('css-module', attrs[j][1]);
+  if (!attrs.length) {
+    return token;
+  }
+  // Filters have seen the original spelling. Resolve names before attrSet
+  // can lose the write order of a sequence like #a ID=b #c.
+  var mixed = attrs.some(hasUpperName) || token.attrs && token.attrs.some(hasUpperName);
+  var names = mixed ? resolveNames(attrs, token) : null;
+  for (var j = 0; j < attrs.length; j++) {
+    var key = names ? names[j].key : attrs[j][0];
+    if (joinsValues(key)) {
+      token.attrJoin(key, attrs[j][1]);
     } else {
       token.attrSet(key, attrs[j][1]);
     }
     // Other plugins may already have laid out their own table spans.
-    if (token.type === 'td_open' && (key === 'rowspan' || key === 'colspan')) {
+    if (isCellSpan(token, key)) {
       token.meta = Object.assign({}, token.meta);
       token.meta.attrsSpans = Object.assign({}, token.meta.attrsSpans, _defineProperty({}, key, true));
     }
@@ -1141,10 +1237,7 @@ exports.hasDelimiters = function (where, options) {
     // A whole attribute line must end at the first unquoted closing delimiter.
     var first = start + options.leftDelimiter.length;
     var end = findRightDelimiter(str, first, options);
-    if (end <= first) {
-      return false;
-    }
-    if (end === first + 1 && (str[first] === '.' || str[first] === '#')) {
+    if (!validGroup(str, first, end)) {
       return false;
     }
     var after = end + options.rightDelimiter.length;
@@ -1155,23 +1248,51 @@ exports.hasDelimiters = function (where, options) {
     return !nextChar || options.rightDelimiter.indexOf(nextChar) === -1;
   };
 };
+function validGroup(str, first, end) {
+  return end > first && (end > first + 1 || str[first] !== '.' && str[first] !== '#');
+}
 
 /**
- * Removes last curly from string.
- * @param {string} str
+ * @param {Token} token
  * @param {Options} options
  */
-exports.removeDelimiter = function (str, options) {
-  var start = findLeftDelimiter(str, options);
+exports.applyInfoAttrs = function (token, options) {
+  var info = token.info;
+  var right = options.rightDelimiter;
+  if (!info.endsWith(right)) {
+    // Only a fence may have padding after the delimiter. Other plugins
+    // (e.g. markdown-it-container) also store block parameters in info.
+    if (token.type !== 'fence' || !/[ \t]$/.test(info)) {
+      return;
+    }
+    var last = info.lastIndexOf(right);
+    if (last === -1) {
+      return;
+    }
+    var after = last + right.length;
+    if (/[^ \t]/.test(info.slice(after))) {
+      return;
+    }
+    info = info.slice(0, after);
+  }
+  var start = findLeftDelimiter(info, options);
   if (start === -1) {
-    return str;
+    return;
   }
-  var end = findRightDelimiter(str, start + options.leftDelimiter.length, options);
-  if (end !== str.length - options.rightDelimiter.length) {
-    return str;
+  var first = start + options.leftDelimiter.length;
+  var end = info.length - right.length;
+  if (!validGroup(info, first, end)) {
+    return;
   }
-  var prefix = str.slice(0, start);
-  return /[ \n]$/.test(prefix) ? prefix.slice(0, -1) : prefix;
+  var attrs = [];
+  if (readAttrs(info, first, options, attrs) !== end) {
+    return;
+  }
+
+  // Consume exactly one group, even when the filters reject all its attributes.
+  exports.addAttrs(filterAttrs(attrs, options), token);
+  var before = info[start - 1];
+  token.info = info.slice(0, before === ' ' || before === '\n' ? start - 1 : start);
 };
 
 /**
